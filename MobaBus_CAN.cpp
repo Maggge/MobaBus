@@ -30,8 +30,11 @@ void MM_CANInt() {
 
 MobaBus_CAN::MobaBus_CAN(uint8_t cs, uint8_t speed, uint8_t clockspd, uint8_t interrupt) :
     _interface(cs) {
-        pinMode(interrupt, INPUT_PULLUP);
-        attachInterrupt(digitalPinToInterrupt(interrupt), MM_CANInt, FALLING);
+        if(interrupt != 255){
+            pinMode(interrupt, INPUT_PULLUP);
+            _intInput.attach(interrupt);
+            attachInterrupt(digitalPinToInterrupt(interrupt), MM_CANInt, FALLING);
+        }
         _csPin = cs;
         _intPin = interrupt;
         _speed = speed;
@@ -57,9 +60,13 @@ bool MobaBus_CAN::Send(MobaDevType type, uint16_t target, uint8_t port, MobaCmd 
 bool MobaBus_CAN::Receive(MobaBus_Packet &pkg) {
 
     uint32_t rxId;
-    uint8_t ext = 1;
     uint8_t len = 0;
     uint8_t rxBuf[8];
+
+    //the MCP2515 keeps INT low while a message waits: a pin read (~4us) instead of
+    //an SPI transfer in every loop. Without interrupt pin the controller is polled
+    if(_intPin != 255 && _intInput.read()) return false;
+    MM_CANIntReq = false;
 
     if(_interface.checkReceive() != CAN_MSGAVAIL) return false;
 
@@ -67,6 +74,7 @@ bool MobaBus_CAN::Receive(MobaBus_Packet &pkg) {
 
 
     if(state != CAN_OK) return false;
+    if(len > 8) len = 8;
 
     pkg.meta = CanAddrParse(rxId);
     pkg.len = len;

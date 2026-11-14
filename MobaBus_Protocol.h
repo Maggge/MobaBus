@@ -24,6 +24,23 @@
 
 #include <Arduino.h>
 
+/**
+ * Fast pin read for pins that are read in every loop (programming button, CAN interrupt):
+ * digitalRead() looks the pin up in three tables every time (~3 us on the Mega).
+ */
+struct MobaBus_FastPin{
+#ifdef __AVR__
+    volatile uint8_t *reg = NULL;
+    uint8_t mask = 0;
+    void attach(uint8_t pin){ reg = portInputRegister(digitalPinToPort(pin)); mask = digitalPinToBitMask(pin); }
+    bool read(){ return (*reg & mask) != 0; }
+#else
+    uint8_t pin = 0;
+    void attach(uint8_t p){ pin = p; }
+    bool read(){ return digitalRead(pin) == HIGH; }
+#endif
+};
+
 enum MobaDevType{
     ALL         = 0x00,
     BOOSTER     = 0x01,

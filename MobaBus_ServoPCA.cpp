@@ -21,17 +21,22 @@
 
 #include "MobaBus_ServoPCA.h"
 
-
-MobaBus_ServoPCA::MobaBus_ServoPCA(uint8_t angle0, uint8_t angle1, uint8_t speed, uint16_t autoPowerOff) {
-    MobaBus_ServoPCA(0x40, angle0, angle1, speed, autoPowerOff);
+//delegate in the initializer list, a constructor call in the body only built a temporary
+//object and left this one uninitialized
+MobaBus_ServoPCA::MobaBus_ServoPCA(uint8_t angle0, uint8_t angle1, uint8_t speed, uint16_t autoPowerOff)
+    : MobaBus_ServoPCA((uint16_t)0x40, angle0, angle1, speed, autoPowerOff) {
 }
 
-MobaBus_ServoPCA::MobaBus_ServoPCA(uint16_t addr, uint8_t angle0, uint8_t angle1, uint8_t speed, uint16_t autoPowerOff) {
-    init("MobaBus_ServoPCA", ACCESSORIE, 4, 16);
-    servoBoard = Adafruit_PWMServoDriver(addr);
+MobaBus_ServoPCA::MobaBus_ServoPCA(uint16_t addr, uint8_t angle0, uint8_t angle1, uint8_t speed, uint16_t autoPowerOff)
+    : servoBoard(addr) {
+    init("MobaBus_ServoPCA", ACCESSORIE, 4, PCA_SERVOS);
     this->autoPowerOff = autoPowerOff;
-    angles[0] = angle0;
-    angles[1] = angle1;
+    for(uint8_t i = 0; i < PCA_SERVOS; i++){
+        angles[i][0] = angle0;
+        angles[i][1] = angle1;
+        active[i] = false;
+        remainingTime[i] = 0;
+    }
     moveSpeed = (uint8_t)255 - speed;
 }
 
@@ -39,78 +44,95 @@ bool MobaBus_ServoPCA::begin(){
     servoBoard.begin();
     servoBoard.setPWMFreq(60);
 
-    for(int i = 0; i < usedChannels(); i++){
-        int startAngle = (int)(((float)angles[0] + (float)angles[1]) / 2.0);
-        servoBoard.setPWM(i, 0, map(startAngle, 0, 180, SERVOMIN, SERVOMAX));
-        actualAngle[i] = startAngle;
-        setTurnout(i, 0);
-        delay(20);
+    //saved positions, without them all servos start at angle0
+    int32_t saved = loadState();
+    positions = saved < 0 ? 0 : (uint16_t)saved;
+    for(uint8_t i = 0; i < PCA_SERVOS; i++){
+        uint8_t a = angles[i][(positions >> i) & 1];
+        actualAngle[i] = targetAngle[i] = a;
     }
+    //loop() switches the servos on one by one, all at once would draw a lot of current
+    startChannel = 0;
+    lastStart = millis();
     return true;
 }
+
+void MobaBus_ServoPCA::writeAngle(uint8_t ch, uint8_t angle){
+    servoBoard.setPWM(ch, 0, map(angle, 0, 180, SERVOMIN, SERVOMAX));
+}
+
 void MobaBus_ServoPCA::loop(){
     uint32_t actualTime = millis();
-    if(actualTime >= lastMove + moveSpeed){
-        lastMove = actualTime;
-        for(int i = 0; i < usedChannels(); i++){
-            if(actualAngle[i] != targetAngle[i]){
-                actualAngle[i] += targetAngle[i] > actualAngle[i] ? 1 : -1;
-                servoBoard.setPWM(i, 0, map(actualAngle[i], 0, 180, SERVOMIN, SERVOMAX));
-                active[i] = true;
-                remainingTime[i] = autoPowerOff;
-            }
-            else if(active[i] && autoPowerOff){
-                    remainingTime[i] -= moveSpeed;
-                    if(remainingTime[i] <= 0){
-                        active[i] = false;
-                        servoBoard.setPWM(i, 0, 4096);
-                    }
+    if(startChannel < PCA_SERVOS){
+        if(actualTime - lastStart >= 20){
+            lastStart = actualTime;
+            writeAngle(startChannel, actualAngle[startChannel]);
+            active[startChannel] = true;
+            remainingTime[startChannel] = autoPowerOff;
+            startChannel++;
+        }
+        return;
+    }
+    if(actualTime - lastMove < moveSpeed) return;
+    uint16_t elapsed = actualTime - lastMove;
+    lastMove = actualTime;
+    for(int i = 0; i < PCA_SERVOS; i++){
+        if(actualAngle[i] != targetAngle[i]){
+            actualAngle[i] += targetAngle[i] > actualAngle[i] ? 1 : -1;
+            writeAngle(i, actualAngle[i]);
+            active[i] = true;
+            remainingTime[i] = autoPowerOff;
+        }
+        else if(active[i] && autoPowerOff){
+            remainingTime[i] -= elapsed;
+            if(remainingTime[i] <= 0){
+                active[i] = false;
+                servoBoard.setPWM(i, 0, 4096);      //signal off
             }
         }
     }
 }
 
-int MobaBus_ServoPCA::loadConf(uint16_t eepromAddress){
-    int idx = MobaBus_Module::loadConf(eepromAddress);
-    if(idx < 0){
-        return -2;
+void MobaBus_ServoPCA::addressed(){
+    for(uint8_t i = 0; i < PCA_SERVOS; i++){
+        uint8_t data[] = {(uint8_t)((positions >> i) & 1)};
+        controller->sendPkg(ACCESSORIE, address() + i, INFO, 1, data);
     }
-    idx += sizeof(EEPROM.get(idx, angles));
-    return idx;
 }
 
-int MobaBus_ServoPCA::storeConf(uint16_t eepromAddress){
-    int idx = MobaBus_Module::storeConf(eepromAddress);
-    if(idx < 0){
-        return -2;
-    }
-    idx += sizeof(EEPROM.put(idx, angles));
-    return idx;
+void MobaBus_ServoPCA::setAngles(uint8_t channel, uint8_t angle0, uint8_t angle1){
+    if(channel >= PCA_SERVOS) return;
+    angles[channel][0] = angle0;
+    angles[channel][1] = angle1;
 }
 
 void MobaBus_ServoPCA::processPkg(MobaBus_Packet *pkg){
+    uint8_t ch = pkg->meta.address - address();
+    if(ch >= PCA_SERVOS) return;
     if(pkg->meta.cmd == SET){
-        setTurnout(pkg->meta.address - address(), pkg->data[0], pkg->data[1]);
+        if(pkg->len < 2) return;
+        setTurnout(ch, pkg->data[0], pkg->data[1]);
     }
     else if(pkg->meta.cmd == GET){
-        uint8_t data[] = {(targetAngle[pkg->meta.address - address()] == angles[0] ? 0 : 1)};
+        uint8_t data[] = {(uint8_t)((positions >> ch) & 1)};
         controller->sendPkg(ACCESSORIE, pkg->meta.address, INFO, 1, data);
     }
 }
 
 void MobaBus_ServoPCA::setTurnout(uint8_t pin, uint8_t dir, bool power){
-
+    if(pin >= PCA_SERVOS) return;
     if(power){
-        targetAngle[pin] = angles[dir];
+        dir = dir ? 1 : 0;
+        targetAngle[pin] = angles[pin][dir];
+        if(dir) positions |= (1 << pin);
+        else positions &= ~(1 << pin);
+        saveState(positions);
         uint8_t data[] = {dir};
         controller->sendPkg(ACCESSORIE, address() + pin, INFO, 1, data);
     }
-    else{
+    else if(actualAngle[pin] == targetAngle[pin] && autoPowerOff){
+        //like MobaBus_Servo: the deactivate command must not stop a running move
         servoBoard.setPWM(pin, 0, 4096);
-        targetAngle[pin] = actualAngle[pin];
         active[pin] = false;
     }
 }
-
-
- 

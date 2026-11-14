@@ -36,17 +36,25 @@ uint8_t MobaBus_Module::usedChannels(){
   return _channels;
 }
 
+void MobaBus_Module::setAddress(uint16_t address){
+  _sketchAddress = address;
+}
+
+uint16_t MobaBus_Module::sketchAddress(){
+  return _sketchAddress;
+}
+
 uint8_t MobaBus_Module::programmAddress(uint16_t address){
-  Serial.print("Set address ");
+  Serial.print(F("Set address "));
   Serial.print(address);
-  Serial.print("....");
+  Serial.print(F("...."));
   if(address == 0) {
-    Serial.println("Failed!");
+    Serial.println(F("Failed!"));
     return 0;
   }
   _address = address;
   _intitialized = true;
-  Serial.println("OK!");
+  Serial.println(F("OK!"));
   return _channels;
 }
 
@@ -54,9 +62,13 @@ MobaDevType MobaBus_Module::getModuleType(){
   return _type;
 }
 
+uint8_t MobaBus_Module::getModuleTypeID(){
+  return _moduleTypeID;
+}
+
 int MobaBus_Module::loadConf(uint16_t eepromAddress){
     if(EEPROM.read(eepromAddress) == _moduleTypeID){
-        int addr;
+        uint16_t addr;
         EEPROM.get(eepromAddress+1, addr);
         programmAddress(addr);
         return eepromAddress+3;
@@ -65,9 +77,33 @@ int MobaBus_Module::loadConf(uint16_t eepromAddress){
 }
 
 int MobaBus_Module::storeConf(uint16_t eepromAddress){
+    if(EEPROM.read(eepromAddress) != _moduleTypeID){
+        //the slot belonged to another module type, its saved state is not ours
+        EEPROM.update(eepromAddress + 3, 0);
+    }
     EEPROM.update(eepromAddress, _moduleTypeID);
     EEPROM.put(eepromAddress+1, _address);
     return eepromAddress+3;
+}
+
+void MobaBus_Module::setStorage(int16_t eepromAddress){
+    _storage = eepromAddress;
+}
+
+void MobaBus_Module::saveState(uint16_t state){
+    if(_storage < 0) return;
+    //the slot of another module type must not be used for our state
+    if(EEPROM.read(_storage) != _moduleTypeID) EEPROM.update(_storage, _moduleTypeID);
+    EEPROM.update(_storage + 3, MODULE_STATE_MARK);
+    EEPROM.put(_storage + 4, state);     //put() uses update(), unchanged bytes are not written
+}
+
+int32_t MobaBus_Module::loadState(){
+    if(_storage < 0) return -1;
+    if(EEPROM.read(_storage) != _moduleTypeID || EEPROM.read(_storage + 3) != MODULE_STATE_MARK) return -1;
+    uint16_t state;
+    EEPROM.get(_storage + 4, state);
+    return state;
 }
 
 uint16_t MobaBus_Module::address(){

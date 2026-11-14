@@ -39,6 +39,13 @@
 
 #define MAX_MODULES 10
 
+//busId of packets that were sent on this board (they are not routed again)
+#define MOBABUS_LOCAL MAX_BUS_INTERFACES
+
+//received and local packets wait here until loop() hands them out, one per call
+#ifndef MOBABUS_QUEUE_SIZE
+#define MOBABUS_QUEUE_SIZE 8
+#endif
 
 //EEPROM storage: 1 marker byte, then MODULE_MAX_CONFIG_SIZE bytes for every module slot
 #define MOBABUS_EEPROM_SIZE (1 + MAX_MODULES * MODULE_MAX_CONFIG_SIZE)
@@ -49,12 +56,19 @@ private:
     bool routing = true;
 
     MobaBus_Module *modules[MAX_MODULES] = {NULL};
+    uint8_t moduleCount = 0;
 
+    MobaBus_Packet queue[MOBABUS_QUEUE_SIZE];
+    uint8_t queueHead = 0;
+    uint8_t queueCount = 0;
+    bool enqueue(const MobaBus_Packet &pkg);
+    void pollInterfaces();
 
     bool useEEPROM = false;
     uint16_t eepromStart = 0;
 
     uint8_t progPin = 0;
+    MobaBus_FastPin progInput;
     uint8_t led = 0;
 
     //Return the milliseconds off pressing
@@ -63,43 +77,54 @@ private:
     //the button only counts after it was seen released once, a pin that is LOW
     //from the start (no button, wrong pin, motor shield brake pin) never resets
     bool progArmed = false;
+    //how long the button was held before the last release, 0 = already taken
+    uint32_t releasedAfter = 0;
     uint32_t progButton();
+    uint32_t takeRelease();
 
     //the status LED is switched off by loop(), begin() does not wait for it
     uint32_t ledOnSince = 0;
     bool ledStartup = false;
 
-    //non blocking addressing, one module without address at a time
+    //non blocking addressing, one module at a time
     int8_t addressingId = -1;
+    bool readdress = false;         //an addressed module is offered for a new address
+    bool readdressTriggered = false;
     bool progMode = false;
     uint32_t progStart = 0;
     uint32_t lastBlink = 0;
     bool ledState = false;
+    void setLed(bool on);
     void addressingLoop(MobaBus_Packet *pkg, bool received, uint32_t pressedFor);
     void startNextAddressing();
-
-    bool loadConfig();
-    bool saveConfig();
+    void offerModule(int8_t from);
+    void endAddressing();
     
 public:
     /**
-     * Instantiate MobaBus without EEPROM storage (Modules not stores settings and addresses!);
+     * Instantiate MobaBus without EEPROM storage, the modules need an address
+     * from the sketch (setAddress()) and keep no state over a restart.
      */
     MobaBus(void);
 
     /**
-     * Instantiate MobaBus with EEPROM storage (Modules stores settings and addresses);
+     * Instantiate MobaBus with EEPROM storage (addresses of modules without sketch address,
+     * turnout positions and light states)
      * @param EEPROMstart first address of storage, MobaBus uses MOBABUS_EEPROM_SIZE bytes from here
-     * @param progPin for programming the modules, button to GND. Hold 5s: programming mode,
-     *                10s: the MobaBus storage is erased and the board reboots
-     * @param statusLed 
+     * @param progPin for programming the modules, button to GND:
+     *                module without address: hold 5s = programming mode
+     *                normal operation: hold 5s = offer the modules for a new address,
+     *                short press = next module
+     *                hold 10s: the MobaBus storage is erased and the board reboots
+     * @param statusLed shows the module that is addressed
      * Attention: 8 and 9 are the brake pins of the Arduino Motor Shield
      */
     MobaBus(uint16_t EEPROMstart, uint8_t progPin = 8, uint8_t statusLed = 9);
 
     /**
-     * Attach a Bus Interface
-     * @return the id of the interface, return 254 if initialize not successfull, 255 if no empty module slot
+     * Attach a Bus Interface, begin() of the interface is called here
+     * @return the id of the interface, 254 if the interface could not be initialized
+     * (it is not attached then), 255 if there is no free slot
      */
     uint8_t attachInterface(MobaBus_Interface *interface);
 
@@ -127,6 +152,12 @@ public:
 
     int16_t getEEPROMAddress(uint8_t moduleId);
 
+    /**
+     * Send a packet on all interfaces. Packets that start on this board are also
+     * delivered to the modules of this board and returned by loop() (busId = MOBABUS_LOCAL),
+     * so a command station can drive modules on its own pins.
+     * @return number of interfaces the packet could not be sent on, 255 = invalid packet
+     */
     uint8_t sendPkg(MobaBus_Packet *pkg);
     uint8_t sendPkg(MobaDevType type, uint16_t	addr, MobaCmd cmd, uint8_t len, uint8_t *data, char skip = -1);
     uint8_t sendPkg(MobaDevType type, uint16_t	addr, uint8_t port, MobaCmd cmd, uint8_t len, uint8_t *data, char skip = -1);
@@ -141,8 +172,15 @@ public:
     void begin(bool routing=true, void (*firstboot)()=NULL);
 
     void loop();
+    /**
+     * @param pkg the next received or local packet
+     * @return true if pkg was filled
+     */
     bool loop(MobaBus_Packet *pkg);
 
+    /**
+     * Next packet of the queue (received or local), routed and delivered to the modules
+     */
     bool receive(MobaBus_Packet *pkg);
 
     /**

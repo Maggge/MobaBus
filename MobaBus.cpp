@@ -43,8 +43,12 @@ uint8_t MobaBus::attachInterface(MobaBus_Interface *interface){
 
     for(uint8_t i = 0; i < MAX_BUS_INTERFACES; i++){
         if(bus[i] == NULL){
+            //without hardware (eg. no CAN module) the interface would deliver random packets
+            if(!interface->begin()){
+                Serial.println(F("MobaBus: interface not found, not attached"));
+                return 254;
+            }
             bus[i] = interface;
-            interface->begin();
             return i;
         }
     }
@@ -90,31 +94,48 @@ uint8_t MobaBus::attachModule(MobaBus_Module *module){
 }
 
 bool MobaBus::attachModule(MobaBus_Module *module, uint8_t id){
+    if(id >= MAX_MODULES) return false;
     module->controller = this;
-    module->moduleID = id; 
-    Serial.print("Attach " + module->moduleName() + " with ID ");
+    module->moduleID = id;
+    //before begin(), the module restores its saved state there
+    module->setStorage(getEEPROMAddress(id));
+    Serial.print(F("Attach "));
+    Serial.print(module->moduleName());
+    Serial.print(F(" with ID "));
     Serial.print(module->moduleID);
-    Serial.print("...");
-    if(module->begin()){
-        modules[id] = module;
-        
-        Serial.println(" OK!");
+    Serial.print(F("..."));
+    if(!module->begin()){
+        Serial.println(F("Failed!"));
+        return false;
+    }
+    if(modules[id] == NULL) moduleCount++;
+    modules[id] = module;
+    Serial.println(F(" OK!"));
+
+    if(module->sketchAddress() != 0){
+        //the sketch wins over the EEPROM
+        module->programmAddress(module->sketchAddress());
         if(useEEPROM){
-            Serial.print("Load config on EEPROM Addr ");
-            Serial.print(getEEPROMAddress(id));
-            Serial.print("....");
-            Serial.println(module->loadConf(getEEPROMAddress(id)));
-            if(module->address() == 0){
-                //addressed in loop(), the other modules keep working meanwhile
-                if(!addressModule(id)){
-                    Serial.println(F("No address yet, addressed after the current module"));
-                }
+            module->storeConf(getEEPROMAddress(id));
+        }
+    }
+    else if(useEEPROM){
+        Serial.print(F("Load config on EEPROM Addr "));
+        Serial.print(getEEPROMAddress(id));
+        Serial.print(F("...."));
+        Serial.println(module->loadConf(getEEPROMAddress(id)));
+        if(!module->initialized()){
+            //addressed in loop(), the other modules keep working meanwhile
+            if(!addressModule(id)){
+                Serial.println(F("No address yet, addressed after the current module"));
             }
-        } 
+        }
     }
     else{
-        Serial.println("Failed!");
-        return false;
+        Serial.println(F("No address: use setAddress() or MobaBus with EEPROM"));
+    }
+    if(module->initialized()){
+        module->addressed();
     }
     return true;
 }
@@ -130,6 +151,8 @@ bool MobaBus::dettachModule(MobaBus_Module *module){
                 }
             }
             modules[i] = NULL;
+            moduleCount--;
+            if(addressingId == (int8_t)i) endAddressing();
             return true;
         }
     }
@@ -138,7 +161,9 @@ bool MobaBus::dettachModule(MobaBus_Module *module){
 
 bool MobaBus::dettachModule(uint8_t id){
     if(id >= MAX_MODULES) return false;
+    if(modules[id] != NULL) moduleCount--;
     modules[id] = NULL;
+    if(addressingId == (int8_t)id) endAddressing();
     return true;
 }
 
@@ -157,7 +182,7 @@ uint8_t MobaBus::sendPkg(MobaDevType type, uint16_t addr, MobaCmd cmd, uint8_t l
 }
 
 uint8_t MobaBus::sendPkg(MobaDevType type, uint16_t addr, uint8_t port, MobaCmd cmd, uint8_t len, uint8_t *data, char skip){
-    if(addr > 0x3FFF || port > 0x7F) return 255;
+    if(addr > 0x3FFF || port > 0x7F || len > 8) return 255;
     //number of interfaces the packet could not be sent on, 0 = ok
     //(err *= ... started with 0 and always returned 0)
     uint8_t err = 0;
@@ -166,16 +191,51 @@ uint8_t MobaBus::sendPkg(MobaDevType type, uint16_t addr, uint8_t port, MobaCmd 
             if(!bus[i]->Send(type, addr, port, cmd, len, data)) err++;
         }
     }
+    //a packet that starts here (skip < 0) also reaches the modules of this board and
+    //comes back to the sketch with loop(): a command station with local modules
+    //switches them and gets their INFO. Routed packets (skip = their bus) are not repeated.
+    if(skip < 0 && moduleCount > 0){
+        MobaBus_Packet local;
+        local.meta.type = type;
+        local.meta.address = addr;
+        local.meta.port = port;
+        local.meta.cmd = cmd;
+        local.busId = MOBABUS_LOCAL;
+        local.len = len;
+        for(uint8_t i = 0; i < len; i++) local.data[i] = data[i];
+        enqueue(local);
+    }
     return err;
+}
+
+bool MobaBus::enqueue(const MobaBus_Packet &pkg){
+    if(queueCount >= MOBABUS_QUEUE_SIZE) return false;
+    queue[(queueHead + queueCount) % MOBABUS_QUEUE_SIZE] = pkg;
+    queueCount++;
+    return true;
+}
+
+void MobaBus::pollInterfaces(){
+    MobaBus_Packet pkg;
+    for(int i = 0; i < MAX_BUS_INTERFACES; i++){
+        if(bus[i] == NULL) continue;
+        //take everything the interface has, the MCP2515 only buffers two messages
+        while(queueCount < MOBABUS_QUEUE_SIZE && bus[i]->Receive(pkg)){
+            pkg.busId = i;
+            enqueue(pkg);
+        }
+    }
 }
 
 void MobaBus::begin(bool routing, void (*firstboot)()){
     this->routing = routing;
     if(useEEPROM){
         pinMode(progPin, INPUT_PULLUP);
+        progInput.attach(progPin);
         pinMode(led, OUTPUT);
         //the LED shows the start for a second, loop() switches it off
         digitalWrite(led, HIGH);
+        ledState = true;
         ledOnSince = millis();
         ledStartup = true;
         if(digitalRead(progPin) == LOW){
@@ -207,11 +267,19 @@ bool MobaBus::loop(MobaBus_Packet *pkg){
     if(useEEPROM){
         if(ledStartup && millis() - ledOnSince >= 1000){
             ledStartup = false;
-            digitalWrite(led, LOW);
+            setLed(false);
         }
         pressedFor = progButton();
         if(pressedFor >= 10000){
             reset();
+        }
+        if(!pressed){
+            readdressTriggered = false;
+        }
+        else if(pressedFor >= 5000 && addressingId < 0 && !readdressTriggered){
+            //normal operation: offer the modules for a new address
+            readdressTriggered = true;
+            offerModule(0);
         }
     }
     for(int i = 0; i < MAX_MODULES; i++){
@@ -231,7 +299,7 @@ uint32_t MobaBus::progButton(){
     if(!useEEPROM) return 0;    //progPin is not configured without EEPROM
     if(!progArmed){
         //a pin that is LOW from the start is no pressed button
-        if(digitalRead(progPin) == HIGH){
+        if(progInput.read()){
             progArmed = true;
             lastChange = millis();
         }
@@ -245,38 +313,42 @@ uint32_t MobaBus::progButton(){
             return 0;
         }   
     }
-    else if(pressed && digitalRead(progPin) == LOW){
+    else if(pressed && !progInput.read()){
         uint32_t t = millis() - lastChange;
         return t;
     }
-    else if(!pressed && digitalRead(progPin) == LOW){
+    else if(!pressed && !progInput.read()){
         lastChange = millis();
         pressed = true;
-        Serial.println("Button pressed");
+        Serial.println(F("Button pressed"));
     }
-    else if(pressed && digitalRead(progPin) == HIGH){
+    else if(pressed && progInput.read()){
         pressed = false;
+        releasedAfter = millis() - lastChange;
         lastChange = millis();
-        Serial.println("Button released");
+        Serial.println(F("Button released"));
         return 0;
     }
     return 0;
 }
 
+uint32_t MobaBus::takeRelease(){
+    uint32_t r = releasedAfter;
+    releasedAfter = 0;
+    return r;
+}
+
 bool MobaBus::receive(MobaBus_Packet *pkg){
-    for(int i = 0; i < MAX_BUS_INTERFACES; i++){
-        if(bus[i] != NULL){
-            if(bus[i]->Receive(*pkg)){
-                pkg->busId = i;
-                if(routing){
-                    sendPkg(pkg);
-                }
-                processPkg(pkg);
-                return true;
-            }
-        }
+    pollInterfaces();
+    if(queueCount == 0) return false;
+    *pkg = queue[queueHead];
+    queueHead = (queueHead + 1) % MOBABUS_QUEUE_SIZE;
+    queueCount--;
+    if(routing && pkg->busId != MOBABUS_LOCAL){
+        sendPkg(pkg);   //skips the bus it came from
     }
-    return false;
+    processPkg(pkg);
+    return true;
 }
 
 void MobaBus::processPkg(MobaBus_Packet *pkg){
@@ -294,6 +366,7 @@ bool MobaBus::addressModule(uint8_t id){
     if(addressingId == (int8_t)id) return true;
     if(addressingId >= 0) return false;     //startNextAddressing() picks it up later
     addressingId = id;
+    readdress = false;
     progMode = false;
     ledStartup = false;     //the addressing blinks the LED now
     lastBlink = millis();
@@ -315,54 +388,108 @@ void MobaBus::startNextAddressing(){
     }
 }
 
+void MobaBus::offerModule(int8_t from){
+    //only modules without sketch address, the sketch address would win at the next start
+    for(int8_t i = from; i < MAX_MODULES; i++){
+        if(modules[i] != NULL && modules[i]->sketchAddress() == 0){
+            addressingId = i;
+            readdress = true;
+            progMode = true;
+            progStart = millis();
+            ledStartup = false;
+            Serial.print(F("New address for module "));
+            Serial.print(i);
+            Serial.println(F(": switch it within 30s, short press = next module"));
+            return;
+        }
+    }
+    if(from == 0){
+        Serial.println(F("No module without sketch address"));
+    }
+    endAddressing();
+}
+
+void MobaBus::endAddressing(){
+    addressingId = -1;
+    readdress = false;
+    progMode = false;
+    setLed(false);
+    startNextAddressing();
+}
+
+void MobaBus::setLed(bool on){
+    if(!useEEPROM) return;
+    if(on != ledState){
+        ledState = on;
+        digitalWrite(led, on);
+    }
+}
+
 void MobaBus::addressingLoop(MobaBus_Packet *pkg, bool received, uint32_t pressedFor){
     MobaBus_Module *module = modules[addressingId];
-    if(module == NULL || module->initialized()){
+    if(module == NULL || (!readdress && module->initialized())){
         //detached or addressed in another way in the meantime
-        addressingId = -1;
-        startNextAddressing();
+        endAddressing();
         return;
     }
 
     uint32_t now = millis();
-    uint16_t interval;
-    switch (module->getModuleType()){
-        case FEEDBACK:      interval = 1000; break;
-        case ACCESSORIE:    interval = 500; break;
-        default:            interval = 2000; break;
+    if(readdress){
+        //the number of the module: n short blinks, then a pause
+        uint32_t n = addressingId + 1;
+        uint32_t period = n * 400 + 1200;
+        uint32_t phase = (now - progStart) % period;
+        setLed(phase < n * 400 && (phase % 400) < 200);
+
+        uint32_t r = takeRelease();
+        if(r >= 50 && r < 1500){
+            //short press: next module
+            int8_t next = addressingId + 1;
+            offerModule(next);
+            if(addressingId < 0) Serial.println(F("End of the module list"));
+            return;
+        }
     }
-    if(progMode) interval = 200;
-    if(now - lastBlink >= interval){
-        ledState = !ledState;
-        digitalWrite(led, ledState);
-        lastBlink = now;
+    else{
+        uint16_t interval;
+        switch (module->getModuleType()){
+            case FEEDBACK:      interval = 1000; break;
+            case ACCESSORIE:    interval = 500; break;
+            default:            interval = 2000; break;
+        }
+        if(progMode) interval = 200;
+        if(now - lastBlink >= interval){
+            setLed(!ledState);
+            lastBlink = now;
+        }
+        if(!progMode && pressedFor >= 5000){
+            //holding on to 10s erases the storage, loop() takes care of that
+            progMode = true;
+            progStart = now;
+            Serial.println(F("Wait for Address"));
+        }
     }
 
-    if(!progMode && pressedFor >= 5000){
-        //holding on to 10s erases the storage, loop() takes care of that
-        progMode = true;
-        progStart = now;
-        Serial.println(F("Wait for Address"));
-    }
     if(progMode && now - progStart >= 30000){
-        progMode = false;
         Serial.println(F("Exit progmode"));
+        if(readdress){
+            endAddressing();    //the module keeps its address
+            return;
+        }
+        progMode = false;
     }
 
     if(progMode && received && pkg->meta.type == module->getModuleType() && pkg->meta.cmd == SET){
         if(module->programmAddress(pkg->meta.address) > 0){
             module->storeConf(getEEPROMAddress(addressingId));
-            progMode = false;
-            ledState = false;
-            digitalWrite(led, LOW);
-            addressingId = -1;
-            startNextAddressing();
+            module->addressed();
+            endAddressing();
         }
     }
 }
 
 void MobaBus::reset(){
-    Serial.println("Reset....");
+    Serial.println(F("Reset...."));
     for(int i = 0; i < 10; i++){
         digitalWrite(led, HIGH);
         delay(200);
@@ -379,7 +506,7 @@ void MobaBus::reset(){
         }
     }
     digitalWrite(led, HIGH);
-    Serial.println("Reboot");
+    Serial.println(F("Reboot"));
     delay(1000);
     wdt_enable(WDTO_15MS);
     while (true);

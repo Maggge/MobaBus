@@ -29,31 +29,33 @@
 #include "MobaBus.h"
 #include "MobaBus_Module.h"
 
-
 #define SERVOMIN  100 // this is the 'minimum' pulse length count (out of 4096)
 #define SERVOMAX  550 // this is the 'maximum' pulse length count (out of 4096)575
 
+#define PCA_SERVOS 16
 
-
+/**
+ * 16 turnout servos on one PCA9685 board, 16 consecutive addresses from the module address.
+ * The positions survive a restart (MobaBus with EEPROM). The board runs at 60 Hz for the
+ * servos, LEDs on the same board would flicker: use a second board for lights.
+ */
 class MobaBus_ServoPCA : public MobaBus_Module {
 private:
     Adafruit_PWMServoDriver servoBoard;
-    
-    uint8_t angles[2];
-
-    uint8_t actualAngle[16];
-    uint8_t targetAngle[16];
-    bool active[16];
-    int16_t remainingTime[16];
-
-    uint32_t lastMove;
+    uint8_t angles[PCA_SERVOS][2];
+    uint8_t actualAngle[PCA_SERVOS];
+    uint8_t targetAngle[PCA_SERVOS];
+    bool active[PCA_SERVOS];
+    int16_t remainingTime[PCA_SERVOS];
+    uint16_t positions = 0;         //bit n = position of servo n
+    uint8_t startChannel = 0;       //servos are switched on one after another
+    uint32_t lastStart = 0;
+    uint32_t lastMove = 0;
     uint8_t moveSpeed;
-
     uint16_t autoPowerOff;
-
+    void writeAngle(uint8_t ch, uint8_t angle);
 
 public:
-
     /**
      * Constructor for Turnouts with one PCA9685 module
      * initialized with standard Address 0x40
@@ -66,20 +68,16 @@ public:
      */
     MobaBus_ServoPCA(uint16_t addr, uint8_t angle0, uint8_t angle1, uint8_t speed, uint16_t autoPowerOff);
 
-
     bool begin();
     void loop();
+    void addressed() override;
 
-    int loadConf(uint16_t eepromAddress) override;
-    int storeConf(uint16_t eepromAddress) override;
-
+    //angles of one servo, the constructor sets them for all
+    void setAngles(uint8_t channel, uint8_t angle0, uint8_t angle1);
 
     void processPkg(MobaBus_Packet *pkg);
 
     void setTurnout(uint8_t pin, uint8_t dir, bool power = true);
 };
-
-
-
 
 #endif

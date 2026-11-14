@@ -38,6 +38,7 @@ private:
      * Interrupt pin to be used
      */
     uint8_t _intPin = 0;
+    MobaBus_FastPin _intInput;
 
     /**
      * CAN Bus Speed
@@ -56,6 +57,10 @@ private:
      */
     uint8_t lastErr = 0;
 public:
+    /**
+     * @param interrupt INT pin of the MCP2515, 255 = not connected (the controller is
+     * polled over SPI in every loop then, slower)
+     */
     MobaBus_CAN(uint8_t cs, uint8_t speed, uint8_t clockspd, uint8_t interrupt);
     
     bool begin();

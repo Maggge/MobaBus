@@ -25,17 +25,17 @@
 #include "MobaBus_Module.h"
 #include "MobaBus.h"
 
+/**
+ * 8 inputs = one feedback module (R-Bus), the state of all 8 is sent as one byte
+ */
 class MobaBus_Sensor : public MobaBus_Module{
 private:
     uint8_t pin[8];
     bool pullUp;
-
     bool state[8] = {0,0,0,0,0,0,0,0};
-
-    uint32_t debounce[8] = {0,0,0,0,0,0,0,0};;
-
+    uint32_t lastChange[8] = {0,0,0,0,0,0,0,0};
     void sendStates();
-    
+    bool readPin(uint8_t i);
 public:
     /**
      * Constructor
@@ -46,55 +46,48 @@ public:
 
     bool begin();
     void loop();
-
-    int loadConf(uint16_t eepromAddress) override;
-    int storeConf(uint16_t eepromAddress) override;
-
+    void addressed() override;
     void processPkg(MobaBus_Packet *pkg);
 };
 
+/**
+ * One digital output, direction 1 = on. The state survives a restart (MobaBus with EEPROM).
+ */
 class MobaBus_Output : public MobaBus_Module{
 private:
     uint8_t pin;
     bool inverted;
-    bool state;
-
+    bool state = false;
 public:
     MobaBus_Output(uint8_t pin, bool inverted);
 
     bool begin();
     void loop();
-
-    int loadConf(uint16_t eepromAddress) override;
-    int storeConf(uint16_t eepromAddress) override;
-
+    void addressed() override;
     void processPkg(MobaBus_Packet *pkg);
-
     void setTurnout(bool dir);
 };
 
+/**
+ * Turnout with two coils or a bistable relay: one pin per direction,
+ * switched off again after autoPowerOff ms (0 = stays on)
+ */
 class MobaBus_Output_2pin : public MobaBus_Module{
 private:
      uint8_t pin[2];
      bool inverted;
-     bool state;
-
-     bool active;
-     uint32_t powerOffT;
-
+     bool state = false;
+     bool active = false;
+     uint32_t powerOnAt = 0;
      uint16_t autoPowerOff;   
-
 public:
     MobaBus_Output_2pin(uint8_t pin1, uint8_t pin2, bool inverted, uint16_t autoPowerOff);
 
     bool begin();
     void loop();
-
-    int loadConf(uint16_t eepromAddress) override;
-    int storeConf(uint16_t eepromAddress) override;
-
+    void addressed() override;
     void processPkg(MobaBus_Packet *pkg);
-
     void setTurnout(bool dir, bool power);
 };
+
 #endif

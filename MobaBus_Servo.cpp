@@ -27,62 +27,45 @@ MobaBus_Servo::MobaBus_Servo(uint8_t pin, uint8_t angle0, uint8_t angle1, uint8_
     this->autoPowerOff = autoPowerOff;
     angles[0] = angle0;
     angles[1] = angle1;
-    moveSpeed = (uint8_t)255 - speed;;
+    moveSpeed = (uint8_t)255 - speed;
 }
 
 bool MobaBus_Servo::begin(){
+    //start where the turnout was (targetAngle was 0 before: the servo ran to 0 degrees
+    //at every start), without a saved position at angle0
+    int32_t saved = loadState();
+    dir = saved > 0;
+    actualAngle = targetAngle = angles[dir];
     servo.attach(pin);
-    servo.write(90);
-    actualAngle = 90;
-    if(autoPowerOff){
-        delay(autoPowerOff);
-        servo.detach();
-    }
+    servo.write(actualAngle);
+    active = true;
+    //loop() switches the signal off after autoPowerOff, begin() does not wait
+    idleSince = millis();
     return true;    
 }
 
 void MobaBus_Servo::loop(){
     uint32_t actualTime = millis();
-    if(actualTime >= lastMove + moveSpeed){
-        lastMove = actualTime;
-        if(actualAngle != targetAngle){
-            if(!active){
-                servo.attach(pin);
-                active = true;
-            }
-            actualAngle += targetAngle > actualAngle ? 1 : -1;
-            servo.write(actualAngle);
-            powerOffT = actualTime + autoPowerOff;
-            }
-        else if(autoPowerOff && active && powerOffT <= actualTime){    
-            active = false;
-            servo.detach();
+    if(actualTime - lastMove < moveSpeed) return;
+    lastMove = actualTime;
+    if(actualAngle != targetAngle){
+        if(!active){
+            servo.attach(pin);
+            active = true;
         }
+        actualAngle += targetAngle > actualAngle ? 1 : -1;
+        servo.write(actualAngle);
+        idleSince = actualTime;
+    }
+    else if(autoPowerOff && active && actualTime - idleSince >= autoPowerOff){    
+        active = false;
+        servo.detach();
     }
 }
 
-int MobaBus_Servo::loadConf(uint16_t eepromAddress){
-    int idx = MobaBus_Module::loadConf(eepromAddress);
-    if(idx < 0){
-        Serial.println("Load config failed!");
-        return -2;
-    }
-    idx += sizeof(EEPROM.get(idx, autoPowerOff));
-    idx += sizeof(EEPROM.get(idx, moveSpeed));
-    idx += sizeof(EEPROM.get(idx, angles));
-    return idx;
-}
-
-int MobaBus_Servo::storeConf(uint16_t eepromAddress){
-    int idx = MobaBus_Module::storeConf(eepromAddress);
-    if(idx < 0){
-        Serial.println("Store config failed!");
-        return -2;
-    }
-    idx += sizeof(EEPROM.put(idx, autoPowerOff));
-    idx += sizeof(EEPROM.put(idx, moveSpeed));
-    idx += sizeof(EEPROM.put(idx, angles));
-    return idx;
+void MobaBus_Servo::addressed(){
+    uint8_t data[] = {dir};
+    controller->sendPkg(ACCESSORIE, address(), INFO, 1, data);
 }
 
 void MobaBus_Servo::setAngles(uint8_t angle0, uint8_t angle1){
@@ -100,23 +83,29 @@ void MobaBus_Servo::setAutoPowerOff(uint16_t ms){
 
 void MobaBus_Servo::processPkg(MobaBus_Packet *pkg){
     if(pkg->meta.cmd == SET){
+        if(pkg->len < 2) return;
         setTurnout((bool)pkg->data[0], (bool)pkg->data[1]);
     }
     else if(pkg->meta.cmd == GET){
-        uint8_t data[] = {(actualAngle == angles[1])};
+        uint8_t data[] = {dir};
         controller->sendPkg(ACCESSORIE, address(), INFO, 1, data);
     }
 }
 
 void MobaBus_Servo::setTurnout(bool dir, bool power){
     if(power){
+        this->dir = dir;
         targetAngle = angles[dir];
+        saveState(dir);
         uint8_t data[] = {dir};
         controller->sendPkg(ACCESSORIE, address(), INFO, 1, data);
     }
-    else{
-        targetAngle = actualAngle;
-        servo.detach();
-        active = false;
+    else if(actualAngle == targetAngle){
+        //the deactivate command only switches the signal off when the servo has arrived,
+        //it comes right after the activate command and must not stop the move
+        if(autoPowerOff){
+            servo.detach();
+            active = false;
+        }
     }
 }

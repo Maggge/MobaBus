@@ -15,7 +15,7 @@ help:
 
 test:
 	$(CXX) -std=gnu++17 -Wall -Wextra -Wno-unused-parameter -I$(TEST_DIR)/stub -I. \
-		-o $(TEST_DIR)/mobabus_test $(TEST_DIR)/mobabus_test.cpp MobaBus.cpp MobaBus_Module.cpp
+		-o $(TEST_DIR)/mobabus_test $(TEST_DIR)/mobabus_test.cpp $(wildcard MobaBus*.cpp)
 	$(TEST_DIR)/mobabus_test
 
 examples:

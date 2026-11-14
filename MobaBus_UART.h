@@ -25,9 +25,18 @@
 #include "MobaBus_Interface.h"
 
 
+//one packet per line: #type,address,port,cmd,len,data0,...\n
+#define MOBABUS_UART_FIELDS (5 + 8)
+
 class MobaBus_UART: public MobaBus_Interface{
 private:
     Stream *_interface;
+    //the line is parsed while it arrives, Receive() never waits
+    bool inLine = false;
+    bool lineValid = false;
+    uint8_t field = 0;
+    bool digit = false;
+    uint16_t values[MOBABUS_UART_FIELDS];
 public:
     MobaBus_UART(Stream &serial);
     

@@ -34,29 +34,45 @@ MobaBus_Sensor::MobaBus_Sensor(uint8_t pin1, uint8_t pin2, uint8_t pin3, uint8_t
     pin[7] = pin8;
 }
 
+bool MobaBus_Sensor::readPin(uint8_t i){
+    //with pull-up the input is active when it is pulled to GND
+    return digitalRead(pin[i]) ? !pullUp : pullUp;
+}
+
 bool MobaBus_Sensor::begin(){
     for (int i = 0; i < 8; i++){
         if(pin[i] != 0) {
             pinMode(pin[i], pullUp ? INPUT_PULLUP : INPUT);
         }
     }
+    //the real state, the first report must not claim "all free"
+    for (int i = 0; i < 8; i++){
+        if(pin[i] != 0) state[i] = readPin(i);
+    }
     return true;
 }
 
 void MobaBus_Sensor::loop(){
-    bool newState;
+    uint32_t now = millis();
+    bool changed = false;
     for(int i = 0; i < 8; i++){
-        if(pin[i] != 0) {
-            if(debounce[i] <= millis()){
-                newState = digitalRead(pin[i]) ? !pullUp : pullUp;
-                if(newState != state[i]){
-                    debounce[i] = millis() + 80;
-                    state[i] = newState;
-                    sendStates();
-                }
-            }
+        if(pin[i] == 0) continue;
+        if(now - lastChange[i] < 80) continue;     //debounce, overflow safe
+        bool newState = readPin(i);
+        if(newState != state[i]){
+            lastChange[i] = now;
+            state[i] = newState;
+            changed = true;
         }
     }
+    if(changed){
+        sendStates();
+    }
+}
+
+void MobaBus_Sensor::addressed(){
+    //the command station learns the state right after the start
+    sendStates();
 }
 
 void MobaBus_Sensor::sendStates(){
@@ -66,22 +82,6 @@ void MobaBus_Sensor::sendStates(){
     }
     uint8_t data[] = {states};
     controller->sendPkg(FEEDBACK, address(), INFO, 1, data);
-}
-
-int MobaBus_Sensor::loadConf(uint16_t eepromAddress){
-    int idx = MobaBus_Module::loadConf(eepromAddress);
-    if(idx < 0){
-        return idx;
-    }
-    return idx;
-}
-
-int MobaBus_Sensor::storeConf(uint16_t eepromAddress){
-    int idx = MobaBus_Module::storeConf(eepromAddress);
-    if(idx < 0){
-        return idx;
-    }
-    return idx;
 }
 
 void MobaBus_Sensor::processPkg(MobaBus_Packet *pkg){
@@ -101,7 +101,9 @@ MobaBus_Output::MobaBus_Output(uint8_t pin, bool inverted) {
 
 bool MobaBus_Output::begin(){
     pinMode(this->pin, OUTPUT);
-    digitalWrite(this->pin, inverted);
+    int32_t saved = loadState();
+    state = saved > 0;
+    digitalWrite(this->pin, inverted ? !state : state);
     return true;
 }
 
@@ -109,24 +111,14 @@ void MobaBus_Output::loop() {
     return;
 }
 
-int MobaBus_Output::loadConf(uint16_t eepromAddress){
-    int idx = MobaBus_Module::loadConf(eepromAddress);
-    if(idx < 0){
-        return -2;
-    }
-    return idx;
-}
-
-int MobaBus_Output::storeConf(uint16_t eepromAddress){
-    int idx = MobaBus_Module::storeConf(eepromAddress);
-    if(idx < 0){
-        return -2;
-    }
-    return idx;
+void MobaBus_Output::addressed(){
+    uint8_t data[] = {state};
+    controller->sendPkg(ACCESSORIE, address(), INFO, 1, data);
 }
 
 void MobaBus_Output::processPkg(MobaBus_Packet *pkg){
     if(pkg->meta.cmd == SET){
+        if(pkg->len < 1) return;
         setTurnout((bool)pkg->data[0]);
     }
     else if(pkg->meta.cmd == GET){
@@ -138,6 +130,7 @@ void MobaBus_Output::processPkg(MobaBus_Packet *pkg){
 void MobaBus_Output::setTurnout(bool dir){
     digitalWrite(pin, inverted ? !dir : dir);
     state = dir;
+    saveState(dir);
     uint8_t data[] = {dir};
     controller->sendPkg(ACCESSORIE, address(), INFO, 1, data);
 }
@@ -157,36 +150,28 @@ bool MobaBus_Output_2pin::begin(){
     pinMode(this->pin[1], OUTPUT);
     digitalWrite(this->pin[0], inverted);
     digitalWrite(this->pin[1], inverted);
+    //the position is only reported, switching the coils at every start is not wanted
+    int32_t saved = loadState();
+    state = saved > 0;
     return true;
 }
 
 void MobaBus_Output_2pin::loop(){
-    if(autoPowerOff && active && powerOffT <= millis()){
+    if(autoPowerOff && active && millis() - powerOnAt >= autoPowerOff){
         setTurnout(state, false);
     }
 }
 
-int MobaBus_Output_2pin::loadConf(uint16_t eepromAddress){
-    int idx = MobaBus_Module::loadConf(eepromAddress);
-    if(idx < 0){
-        return -2;
-    }
-    return idx;
+void MobaBus_Output_2pin::addressed(){
+    uint8_t data[] = {state};
+    controller->sendPkg(ACCESSORIE, address(), INFO, 1, data);
 }
-
-int MobaBus_Output_2pin::storeConf(uint16_t eepromAddress){
-    int idx = MobaBus_Module::storeConf(eepromAddress);
-    if(idx < 0){
-        return -2;
-    }
-    return idx;
-}
-
 
 void MobaBus_Output_2pin::processPkg(MobaBus_Packet *pkg){
     if(!initialized()) return;
     if(pkg->meta.type == getModuleType() && pkg->meta.address == address()){
         if(pkg->meta.cmd == SET){
+            if(pkg->len < 2) return;
             setTurnout((bool)pkg->data[0], (bool)pkg->data[1]);
         }
         else if(pkg->meta.cmd == GET){
@@ -203,7 +188,8 @@ void MobaBus_Output_2pin::setTurnout(bool dir, bool power){
         digitalWrite(pin[1], !p);
         state = dir;
         active = true;
-        powerOffT = millis() + autoPowerOff;
+        powerOnAt = millis();
+        saveState(dir);
         uint8_t data[] = {dir};
         controller->sendPkg(ACCESSORIE, address(), INFO, 1, data);
     }

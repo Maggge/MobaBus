@@ -29,6 +29,16 @@
 
 #define MODULE_MAX_CONFIG_SIZE 16
 
+/*
+  EEPROM slot of a module (MODULE_MAX_CONFIG_SIZE bytes):
+    [0]     type id of the module
+    [1..2]  address
+    [3]     MODULE_STATE_MARK when [4..5] hold a saved state
+    [4..5]  state (eg. turnout position), written only when it changes
+  The settings of a module (servo angles, times, ...) come from the sketch.
+*/
+#define MODULE_STATE_MARK 0x5A
+
 class MobaBus;
 
 class MobaBus_Module{
@@ -40,6 +50,8 @@ private:
   uint8_t _channels = 0;
   MobaDevType _type = ALL;
   uint16_t _address = 0;
+  uint16_t _sketchAddress = 0;
+  int16_t _storage = -1;
   bool _intitialized = false;
 public:
 
@@ -56,18 +68,45 @@ public:
   virtual void loop()=0;
   virtual void processPkg(MobaBus_Packet *pkg)=0;
 
+  /**
+   * Called when the module got its address (from the sketch, the EEPROM or the
+   * programming button). Modules report their state here so the command station knows it.
+   */
+  virtual void addressed() {}
+
   void init(String name, MobaDevType type, uint8_t typeID, uint8_t usedChannels);
 
- 
+  /**
+   * Address of the module, set in the sketch before attachModule().
+   * It wins over an address in the EEPROM. 0 = the module is addressed with the
+   * programming button (MobaBus with EEPROM), eg. for one firmware on many boards.
+   */
+  void setAddress(uint16_t address);
+  uint16_t sketchAddress();
 
   /**
    * @loadConf/storeConf
-   * 
+   * type id and address in the EEPROM slot of the module
    * @param eepromAddress where to store/load the conf
    * @return next EEProm index, -1 on failure;
    */
   virtual int loadConf(uint16_t eepromAddress);
   virtual int storeConf(uint16_t eepromAddress);
+
+  /**
+   * EEPROM slot of the module, set by MobaBus before begin(), -1 without EEPROM
+   */
+  void setStorage(int16_t eepromAddress);
+
+  /**
+   * Runtime state that survives a restart (turnout position, light on/off),
+   * written only when it changes. Without EEPROM nothing is stored.
+   */
+  void saveState(uint16_t state);
+  /**
+   * @return the saved state, -1 if there is none
+   */
+  int32_t loadState();
 
   /**
       * Addresses the Module
@@ -79,6 +118,7 @@ public:
   String moduleName();
   uint8_t usedChannels();
   MobaDevType getModuleType();
+  uint8_t getModuleTypeID();
   uint16_t address();
 
   bool initialized();

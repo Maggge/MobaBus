@@ -54,37 +54,53 @@ bool MobaBus_UART::Send(MobaDevType type, uint16_t target, uint8_t port, MobaCmd
 }
 
 bool MobaBus_UART::Receive(MobaBus_Packet &pkg){
-    if(_interface->available()){
-        if(_interface->read() != '#'){
-            _interface->readStringUntil('\n');
-            return false;
+    //parseInt()/readStringUntil() waited up to a second for missing characters,
+    //now the line is collected over several calls
+    while(_interface->available()){
+        int c = _interface->read();
+        if(c == '#'){
+            inLine = true;
+            lineValid = true;
+            field = 0;
+            digit = false;
+            values[0] = 0;
+            continue;
         }
-        pkg.meta.type = (MobaDevType)_interface->parseInt();
-        pkg.meta.address = _interface->parseInt();
-        pkg.meta.port = _interface->parseInt();
-        pkg.meta.cmd = (MobaCmd)_interface->parseInt();
-        pkg.len = _interface->parseInt();
-        for(int i = 0; i < pkg.len; i++){
-            pkg.data[i] = _interface->parseInt();
+        if(!inLine) continue;               //rest of a broken line
+        if(c >= '0' && c <= '9'){
+            uint16_t v = values[field] * 10 + (c - '0');
+            if(v < values[field]) lineValid = false;     //overflow
+            values[field] = v;
+            digit = true;
         }
-        #ifdef DEBUG
-        Serial.println("MobaBus - Packet received!");
-        Serial.print("Dev Type = 0x");
-        Serial.println(pkg.meta.type, HEX);
-        Serial.print("Address = 0x");
-        Serial.println(pkg.meta.address, HEX);
-        Serial.print("Cmd = 0x");
-        Serial.println(pkg.meta.cmd, HEX);
-        Serial.print("Data Len = ");
-        Serial.println(pkg.len);
-        Serial.print("DATA: ");
-        for (int i = 0; i < pkg.len; i++){
-        Serial.print(pkg.data[i]);
-        Serial.print("; ");
+        else if(c == ','){
+            if(!digit || field + 1 >= MOBABUS_UART_FIELDS){
+                lineValid = false;
+            }
+            else{
+                field++;
+                values[field] = 0;
+                digit = false;
+            }
         }
-        Serial.println();
-        #endif
-        return true;
+        else if(c == '\n' || c == '\r'){
+            inLine = false;
+            if(!lineValid || !digit || field < 4) continue;
+            uint8_t len = values[4];
+            if(len > 8 || field != 4 + len) continue;     //data does not match the length
+            pkg.meta.type = (MobaDevType)values[0];
+            pkg.meta.address = values[1];
+            pkg.meta.port = values[2];
+            pkg.meta.cmd = (MobaCmd)values[3];
+            pkg.len = len;
+            for(uint8_t i = 0; i < len; i++){
+                pkg.data[i] = values[5 + i];
+            }
+            return true;
+        }
+        else{
+            lineValid = false;              //unexpected character, wait for the next '#'
+        }
     }
     return false;
 }

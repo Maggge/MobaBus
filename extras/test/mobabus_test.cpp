@@ -5,9 +5,23 @@
   (fakeMillis), the pins (pinLevel) and the EEPROM are simulated, wdt_enable()
   throws Rebooted instead of resetting. FakeBus delivers packets like a CAN interface.
 */
+//the tests look at internal state (servo writes, PCA channels)
+#define private public
+#define protected public
 #include "MobaBus.h"
+#include "MobaBus_Standard_IO.h"
+#include "MobaBus_Servo.h"
+#include "MobaBus_ServoPCA.h"
+#include "MobaBus_PCA9685.h"
+#include "MobaBus_House.h"
+#include "MobaBus_Flicker.h"
+#include "MobaBus_Blink.h"
+#include "MobaBus_UART.h"
+#undef private
+#undef protected
 #include <deque>
-uint32_t fakeMillis = 1000; int pinLevel[100]; int pinWrites[100]; SerialStub Serial; EEPROMClass EEPROM;
+uint32_t fakeMillis = 1000; int pinLevel[100]; int pinWrites[100]; int pinPwm[100]; int pwmWrites[100];
+SerialStub Serial; EEPROMClass EEPROM; TwoWire Wire; std::mt19937 rng(42);
 int fails = 0;
 #define CHECK(c, ...) do{ if(!(c)){ printf("FAIL line %d: ", __LINE__); printf(__VA_ARGS__); printf("\n"); fails++; } }while(0)
 const int PROG = 26, LED = 27;
@@ -27,6 +41,235 @@ struct TestModule : MobaBus_Module {
   void processPkg(MobaBus_Packet*){}
 };
 static void run(MobaBus &mb, uint32_t ms, uint32_t step = 10){ for(uint32_t t = 0; t < ms; t += step){ fakeMillis += step; mb.loop(); } }
+
+
+static void press(MobaBus &mb, uint32_t ms){ pinLevel[PROG] = LOW; run(mb, ms); pinLevel[PROG] = HIGH; run(mb, 100); }
+
+// a module with an address from the sketch needs no button, the sketch wins over the EEPROM
+static void testSketchAddress(){
+  memset(EEPROM.mem, 0, sizeof(EEPROM.mem)); pinLevel[PROG] = HIGH;
+  MobaBus mb(200, PROG, LED); mb.begin();
+  TestModule m(ACCESSORIE, 9); m.setAddress(500);
+  int16_t slot = mb.getEEPROMAddress(0);
+  EEPROM.mem[slot] = 9; uint16_t old = 77; memcpy(&EEPROM.mem[slot + 1], &old, 2);   //old address in the EEPROM
+  mb.attachModule(&m);
+  CHECK(m.initialized() && m.address() == 500 && !mb.addressing(), "sketch address used at once");
+  uint16_t stored; memcpy(&stored, &EEPROM.mem[slot + 1], 2);
+  CHECK(stored == 500, "sketch address written to the slot (%d)", stored);
+  MobaBus noEeprom; noEeprom.begin(); TestModule m2(ACCESSORIE, 9); m2.setAddress(501);
+  noEeprom.attachModule(&m2);
+  CHECK(m2.initialized() && m2.address() == 501, "sketch address without EEPROM");
+}
+
+// the station sends, the local module switches and its INFO comes back to the station
+static void testLocalDelivery(){
+  memset(EEPROM.mem, 0, sizeof(EEPROM.mem));
+  MobaBus mb; FakeBus bus; mb.begin(); mb.attachInterface(&bus);
+  MobaBus_Output out(30, false); out.setAddress(700); mb.attachModule(&out);
+  MobaBus_Packet p; while(mb.loop(&p)){}     //INFO of addressed()
+  bus.sent = 0;
+  uint8_t d[2] = {1, 1};
+  mb.sendPkg(ACCESSORIE, 700, SET, 2, d);
+  CHECK(bus.sent == 1, "SET goes out on the bus once");
+  bool gotSet = false, gotInfo = false; int n = 0;
+  while(mb.loop(&p) && n++ < 10){
+    if(p.meta.cmd == SET && p.busId == MOBABUS_LOCAL) gotSet = true;
+    if(p.meta.cmd == INFO && p.meta.address == 700 && p.data[0] == 1) gotInfo = true;
+  }
+  CHECK(pinLevel[30] == HIGH, "local output switched");
+  CHECK(gotSet && gotInfo, "local SET and INFO returned to the sketch (set %d info %d)", gotSet, gotInfo);
+  CHECK(bus.sent == 2, "INFO also on the bus, nothing repeated (%d sent)", bus.sent);
+  // packets from the bus are routed and processed, not sent back to their bus
+  bus.sent = 0; bus.push(ACCESSORIE, 700, SET); bus.rx.back().len = 2; bus.rx.back().data[0] = 0; bus.rx.back().data[1] = 1;
+  n = 0; while(mb.loop(&p) && n++ < 10){}
+  CHECK(pinLevel[30] == LOW, "bus SET reaches the module");
+  CHECK(bus.sent == 1, "only the INFO answer goes back on the bus (%d)", bus.sent);
+  // the queue takes everything the interface has
+  for(int i = 0; i < 5; i++) bus.push(FEEDBACK, 10 + i, INFO);
+  int got = 0; n = 0; while(n++ < 20){ if(mb.loop(&p) && p.meta.type == FEEDBACK) got++; }
+  CHECK(got == 5, "5 queued packets delivered (%d)", got);
+}
+
+static void testInterfaceAttach(){
+  struct Dead : FakeBus { bool begin(){ return false; } } dead;
+  MobaBus mb; CHECK(mb.attachInterface(&dead) == 254, "interface without hardware is not attached");
+  MobaBus_Packet p; CHECK(!mb.loop(&p), "no packets from it");
+}
+
+// state survives a restart: output and servo
+static void testStateRestore(){
+  memset(EEPROM.mem, 0, sizeof(EEPROM.mem)); pinLevel[PROG] = HIGH;
+  { MobaBus mb(300, PROG, LED); mb.begin(); MobaBus_Output o(31, false); o.setAddress(710); mb.attachModule(&o);
+    o.setTurnout(true); }
+  pinLevel[31] = LOW;
+  { MobaBus mb(300, PROG, LED); mb.begin(); MobaBus_Output o(31, false); o.setAddress(710); mb.attachModule(&o);
+    CHECK(pinLevel[31] == HIGH, "output is on again after the restart"); }
+  // servo: never to 0 degrees, starts at the saved position, the deactivate command does not stop it
+  memset(EEPROM.mem, 0, sizeof(EEPROM.mem));
+  { MobaBus mb(300, PROG, LED); mb.begin(); MobaBus_Servo s(32, 70, 110, 200, 100); s.setAddress(720); mb.attachModule(&s);
+    CHECK(!s.servo.writes.empty() && s.servo.writes[0] == 70, "servo starts at angle0 without saved position (%d)", s.servo.writes.empty() ? -1 : s.servo.writes[0]);
+    bool zero = false; run(mb, 500); for(int a: s.servo.writes) if(a == 0) zero = true;
+    CHECK(!zero, "servo never runs to 0 degrees");
+    s.setTurnout(true, true); s.setTurnout(true, false);    //activate, deactivate right after
+    run(mb, 3000);
+    CHECK(s.servo.writes.back() == 110, "deactivate does not stop the move (at %d)", s.servo.writes.back());
+    CHECK(!s.servo.attached(), "signal off after autoPowerOff"); }
+  { MobaBus mb(300, PROG, LED); mb.begin(); MobaBus_Servo s(32, 70, 110, 200, 100); s.setAddress(720); mb.attachModule(&s);
+    CHECK(s.servo.writes[0] == 110, "servo starts at the saved position 1 (%d)", s.servo.writes[0]); }
+}
+
+static void testServoPCA(){
+  memset(EEPROM.mem, 0, sizeof(EEPROM.mem));
+  MobaBus mb; mb.begin();
+  MobaBus_ServoPCA pca(70, 110, 255, 100);      //constructor without I2C address
+  pca.setAddress(800); mb.attachModule(&pca);
+  CHECK(pca.servoBoard.addr == 0x40 && pca.servoBoard.begins == 1, "default address 0x40 initialized");
+  CHECK(pca.servoBoard.writes.empty(), "begin() does not move all servos at once");
+  run(mb, 100);
+  size_t early = pca.servoBoard.writes.size();
+  run(mb, 400);
+  CHECK(early > 0 && early < 16 && pca.servoBoard.writes.size() >= 16, "servos start one after another (%zu after 100 ms)", early);
+  uint8_t d[2] = {1, 1}; mb.sendPkg(ACCESSORIE, 805, SET, 2, d); run(mb, 2000);
+  CHECK(pca.positions == (1 << 5), "channel 5 switched (%04x)", pca.positions);
+}
+
+static void testHouse(){
+  memset(EEPROM.mem, 0, sizeof(EEPROM.mem)); memset(pwmWrites, 0, sizeof(pwmWrites));
+  MobaBus mb(400, PROG, LED); mb.begin();
+  MobaBus_House h(MobaBus_LightOutput(40));
+  h.addRoom(MobaBus_LightOutput(41)); h.addRoom(MobaBus_LightOutput(42)); h.addRoom(MobaBus_LightOutput(44), ROOM_TV);
+  h.setRoomTimes(2, 4, 2, 4); h.setSwitchTimes(5, 10); h.setAddress(900); mb.attachModule(&h);
+  CHECK(pinLevel[40] == LOW && pinLevel[41] == LOW, "house starts dark");
+  uint8_t on[2] = {1, 1}; mb.sendPkg(ACCESSORIE, 900, SET, 2, on); run(mb, 50);
+  CHECK(pinLevel[40] == HIGH, "permanent light on at once");
+  int lit = 0; for(int t = 0; t < 60; t++){ run(mb, 100); lit = (pinLevel[41] || pinLevel[42] || pinLevel[44]) ? lit + 1 : lit; }
+  CHECK(lit > 0, "rooms come on within the startup time");
+  int toggles41 = pinWrites[41]; run(mb, 60000);
+  CHECK(pinWrites[41] - toggles41 >= 10, "rooms switch at random times (%d changes in 60 s)", pinWrites[41] - toggles41);
+  CHECK(pwmWrites[44] > 50, "TV flickers (%d levels)", pwmWrites[44]);
+  // off: rooms go dark spread over 10 s, permanent light last
+  while(!(pinLevel[41] || pinLevel[42])) run(mb, 100);    //wait until a room is lit
+  uint8_t off[2] = {0, 1}; mb.sendPkg(ACCESSORIE, 900, SET, 2, off); run(mb, 50);
+  CHECK(pinLevel[40] == HIGH, "permanent light stays on while switching off");
+  run(mb, 10500);
+  CHECK(pinLevel[40] == LOW && pinLevel[41] == LOW && pinLevel[42] == LOW && pinPwm[44] == 0, "all dark after the shutdown time");
+  run(mb, 30000);
+  CHECK(pinLevel[41] == LOW && pinLevel[42] == LOW, "no room comes on while the house is off");
+  // on/off survives a restart
+  mb.sendPkg(ACCESSORIE, 900, SET, 2, on); run(mb, 50);
+  { MobaBus mb2(400, PROG, LED); mb2.begin(); MobaBus_House h2(MobaBus_LightOutput(45)); h2.setAddress(900);
+    pinLevel[45] = LOW; mb2.attachModule(&h2);
+    CHECK(h2.isOn() && pinLevel[45] == HIGH, "house is on again after the restart"); }
+}
+
+static void testFlicker(){
+  memset(EEPROM.mem, 0, sizeof(EEPROM.mem)); memset(pwmWrites, 0, sizeof(pwmWrites));
+  MobaBus mb; mb.begin();
+  MobaBus_Flicker candle(MobaBus_LightOutput(3)); candle.setAddress(910); mb.attachModule(&candle);
+  MobaBus_Flicker fire(MobaBus_LightOutput(5), MobaBus_LightOutput(6), FLICKER_FIRE); fire.setAddress(911); mb.attachModule(&fire);
+  MobaBus_Flicker steady(MobaBus_LightOutput(33)); steady.setAddress(912); mb.attachModule(&steady);
+  run(mb, 1000);
+  CHECK(pwmWrites[3] <= 1, "candle stays off until switched on");
+  uint8_t on[2] = {1, 1};
+  mb.sendPkg(ACCESSORIE, 910, SET, 2, on); mb.sendPkg(ACCESSORIE, 911, SET, 2, on); mb.sendPkg(ACCESSORIE, 912, SET, 2, on);
+  int lo = 255, hi = 0; for(int t = 0; t < 400; t++){ run(mb, 10); if(pinPwm[3] < lo) lo = pinPwm[3]; if(pinPwm[3] > hi) hi = pinPwm[3]; }
+  CHECK(pwmWrites[3] > 40 && hi - lo > 10 && lo > 20, "candle flickers around a bright level (%d writes, %d..%d)", pwmWrites[3], lo, hi);
+  CHECK(pwmWrites[5] > pwmWrites[3] && pwmWrites[6] > 10, "fire is faster, second LED flickers too (%d/%d)", pwmWrites[5], pwmWrites[6]);
+  CHECK(pinLevel[33] == HIGH, "output without PWM lights steadily");
+  uint8_t off[2] = {0, 1}; mb.sendPkg(ACCESSORIE, 910, SET, 2, off); run(mb, 200);
+  CHECK(pinPwm[3] == 0, "candle off");
+}
+
+static void testBlink(){
+  memset(EEPROM.mem, 0, sizeof(EEPROM.mem));
+  MobaBus mb; mb.begin();
+  MobaBus_Blink cross(MobaBus_LightOutput(34), MobaBus_LightOutput(35), 1000); cross.setAddress(920); mb.attachModule(&cross);
+  MobaBus_Blink bulb(MobaBus_LightOutput(46), 1000); bulb.setFade(200); bulb.setAddress(921); mb.attachModule(&bulb);
+  uint8_t on[2] = {1, 1}; mb.sendPkg(ACCESSORIE, 920, SET, 2, on); mb.sendPkg(ACCESSORIE, 921, SET, 2, on);
+  int both = 0, none = 0, changes = 0, last = pinLevel[34]; bool midLevel = false;
+  for(int t = 0; t < 400; t++){
+    run(mb, 10);
+    if(pinLevel[34] && pinLevel[35]) both++;
+    if(!pinLevel[34] && !pinLevel[35]) none++;
+    if(pinLevel[34] != last){ changes++; last = pinLevel[34]; }
+    if(pinPwm[46] > 10 && pinPwm[46] < 240) midLevel = true;
+  }
+  CHECK(both == 0 && none < 5, "crossing lights alternate (both %d, none %d)", both, none);
+  CHECK(changes >= 7 && changes <= 9, "1 Hz: 8 changes in 4 s (%d)", changes);
+  CHECK(midLevel, "bulb fades");
+  uint8_t off[2] = {0, 1}; mb.sendPkg(ACCESSORIE, 920, SET, 2, off); run(mb, 100);
+  CHECK(!pinLevel[34] && !pinLevel[35], "crossing off");
+}
+
+static void testLightOutputPCA(){
+  MobaBus_PCA9685 pca(0x41, 1000);
+  MobaBus_LightOutput a(pca, 3), b(pca, 4, true);
+  a.begin(); b.begin();
+  CHECK(pca.driver.begins == 1 && pca.driver.freq == 1000 && Wire.clock == 400000, "PCA initialized once, 1 kHz, 400 kHz I2C");
+  a.setLevel(255); CHECK(pca.driver.pin[3] == 4095, "full level = 4095");
+  a.setLevel(128); CHECK(pca.driver.pin[3] > 900 && pca.driver.pin[3] < 1200, "gamma: half perceived = ~1/4 power (%d)", pca.driver.pin[3]);
+  int w = pca.driver.pinWrites; a.setLevel(128);
+  CHECK(pca.driver.pinWrites == w, "unchanged level is not written again");
+  b.set(true); CHECK(pca.driver.pin[4] == 0, "inverted channel");
+}
+
+static void testReaddress(){
+  memset(EEPROM.mem, 0, sizeof(EEPROM.mem)); pinLevel[PROG] = HIGH;
+  const uint16_t st = 500;
+  MobaBus mb(st, PROG, LED); FakeBus bus; mb.begin(); mb.attachInterface(&bus);
+  TestModule a(ACCESSORIE, 11), b(FEEDBACK, 12), fixed(ACCESSORIE, 13);
+  // a and b have stored addresses (no sketch address), fixed has a sketch address
+  int16_t sa = st + 1, sb = st + 1 + 16; uint16_t aa = 30, ab = 31;
+  EEPROM.mem[sa] = 11; memcpy(&EEPROM.mem[sa + 1], &aa, 2); EEPROM.mem[sb] = 12; memcpy(&EEPROM.mem[sb + 1], &ab, 2);
+  mb.attachModule(&a); mb.attachModule(&b); fixed.setAddress(40); mb.attachModule(&fixed);
+  CHECK(a.address() == 30 && b.address() == 31 && !mb.addressing(), "stored addresses loaded");
+  run(mb, 1500);
+  press(mb, 5200);
+  CHECK(mb.addressing() && Serial.out.find("New address for module 0") != std::string::npos, "5 s press offers module 0");
+  //module 0: 1 blink + pause = 1600 ms, three periods = 3 blinks = 6 changes
+  int w = pinWrites[LED]; run(mb, 4800);
+  CHECK(pinWrites[LED] - w == 6, "LED blinks once per period for module 0 (%d changes in 3 periods)", pinWrites[LED] - w);
+  press(mb, 300);
+  CHECK(Serial.out.find("New address for module 1") != std::string::npos, "short press: next module");
+  bus.push(FEEDBACK, 77, SET); run(mb, 50);
+  CHECK(b.address() == 77 && !mb.addressing(), "module 1 got address 77");
+  uint16_t stored; memcpy(&stored, &EEPROM.mem[sb + 1], 2);
+  CHECK(stored == 77, "new address stored");
+  // timeout keeps the address, the module with sketch address is never offered
+  press(mb, 5200); press(mb, 300); press(mb, 300);
+  CHECK(!mb.addressing(), "end of the list: module 2 has a sketch address");
+  press(mb, 5200); run(mb, 31000, 100);
+  CHECK(!mb.addressing() && a.address() == 30, "timeout keeps the address");
+}
+
+static void testUart(){
+  Stream line; MobaBus_UART uart(line); uart.begin(); MobaBus_Packet p;
+  line.push("#2,700,0,2,2,1"); CHECK(!uart.Receive(p), "half a line: no packet, no waiting");
+  line.push(",1\r\n"); CHECK(uart.Receive(p) && p.meta.address == 700 && p.meta.cmd == SET && p.len == 2 && p.data[0] == 1, "line completed in a second call");
+  line.push("#2,700,x,2\r\n#2,5,0,2,3,1,1\r\n"); CHECK(!uart.Receive(p), "broken line and wrong length ignored");
+  line.push("#3,12,0,3,1,170\n"); CHECK(uart.Receive(p) && p.meta.type == FEEDBACK && p.data[0] == 170, "next valid line");
+  uint8_t d[2] = {1, 0}; uart.Send(ACCESSORIE, 5, 0, SET, 2, d);
+  CHECK(line.out == "#2,5,0,2,2,1,0\n", "send format [%s]", line.out.c_str());
+}
+
+// CAN: the INT pin saves the SPI transfer, all waiting frames are taken
+static void testCan(){
+  const int INT = 2;
+  MobaBus_CAN can(53, CAN_125KBPS, MCP_8MHZ, INT);
+  MobaBus mb; mb.begin();
+  CHECK(mb.attachInterface(&can) == 0, "CAN attached");
+  pinLevel[INT] = HIGH; MobaBus_Packet p;
+  for(int i = 0; i < 100; i++) mb.loop(&p);
+  CHECK(can._interface.checks == 0, "no SPI polling while INT is high (%d checks)", can._interface.checks);
+  for(int i = 0; i < 3; i++){ CanFrame f{can.CanAddrAssemble(FEEDBACK, 5 + i, 0, INFO), 1, {(uint8_t)i}}; can._interface.rx.push_back(f); }
+  pinLevel[INT] = LOW;      //the MCP2515 signals waiting frames
+  int got = 0; for(int i = 0; i < 5; i++){ if(mb.loop(&p) && p.meta.type == FEEDBACK) got++; if(can._interface.rx.empty()) pinLevel[INT] = HIGH; }
+  CHECK(got == 3 && p.meta.address == 7, "all frames received (%d)", got);
+  MobaBus_CAN noInt(53, CAN_125KBPS, MCP_8MHZ, 255); MobaBus mb2; mb2.begin(); mb2.attachInterface(&noInt);
+  mb2.loop(&p); CHECK(noInt._interface.checks > 0, "without INT pin the controller is polled");
+  MobaBus_CAN broken(53, CAN_125KBPS, MCP_8MHZ, 255); broken._interface.initResult = CAN_FAILINIT;
+  MobaBus mb3; CHECK(mb3.attachInterface(&broken) == 254, "missing MCP2515 is not attached");
+}
 
 int main(){
   memset(EEPROM.mem, 0xAA, sizeof(EEPROM.mem));
@@ -100,6 +343,19 @@ int main(){
   { struct Failing : FakeBus { bool Send(MobaDevType, uint16_t, uint8_t, MobaCmd, uint8_t, uint8_t*){ return false; } } bad;
     MobaBus x; x.attachInterface(&bus); x.attachInterface(&bad); uint8_t d = 0;
     CHECK(x.sendPkg(ACCESSORIE, 5, SET, 1, &d) == 1, "one failed interface reported"); }
+
+  testSketchAddress();
+  testLocalDelivery();
+  testInterfaceAttach();
+  testStateRestore();
+  testServoPCA();
+  testHouse();
+  testFlicker();
+  testBlink();
+  testLightOutputPCA();
+  testReaddress();
+  testUart();
+  testCan();
 
   printf("%s (%d failures)\n", fails ? "FAILED" : "all MobaBus tests passed", fails);
   return fails != 0;

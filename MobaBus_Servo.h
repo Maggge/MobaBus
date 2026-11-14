@@ -27,34 +27,37 @@
 
 #include <Servo.h>
 
+/**
+ * Turnout driven by a servo on an Arduino pin. The position survives a restart
+ * (MobaBus with EEPROM), without a saved position the servo starts at angle0.
+ */
 class MobaBus_Servo : public MobaBus_Module {
 private:
     Servo servo;
-
     uint8_t pin;
-
     uint8_t angles[2];
-    uint8_t actualAngle;
-    uint8_t targetAngle;
-    bool active;
-
-    uint32_t lastMove;
+    uint8_t actualAngle = 90;
+    uint8_t targetAngle = 90;
+    bool dir = false;
+    bool active = false;
+    uint32_t lastMove = 0;
     uint8_t moveSpeed;
-
     uint16_t autoPowerOff;
-    uint32_t powerOffT;
+    uint32_t idleSince = 0;
 
 public:
     /**
      * Constructor for Servo
+     * @param pin of the servo
+     * @param angle0 angle of position 0, angle1 of position 1
+     * @param speed 0..255, 255 = fastest (one degree per loop)
+     * @param autoPowerOff ms after the move until the servo signal is switched off, 0 = never
      */
     MobaBus_Servo(uint8_t pin, uint8_t angle0, uint8_t angle1, uint8_t speed, uint16_t autoPowerOff);
 
     bool begin();
     void loop();
-
-    int loadConf(uint16_t eepromAddress) override;
-    int storeConf(uint16_t eepromAddress) override;
+    void addressed() override;
 
     void setAngles(uint8_t angle0, uint8_t angle1);
     void setSpeed(uint8_t speed);
