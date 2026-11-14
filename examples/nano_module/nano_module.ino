@@ -17,7 +17,7 @@
   MobaStation: the turnout mode must be "combined" with DCC turnouts up to 1000 (or
   "MobaBus only"), otherwise the commands for 1001-1004 go to the DCC track only.
   The CAN speed must be the same on all modules and the command station (MOBABUS_CAN_SPEED of
-  MobaStation, default 125 kbit/s, here 250 kbit/s), most MCP2515 modules have an 8 MHz crystal.
+  MobaStation, default 125 kbit/s), most MCP2515 modules have an 8 MHz crystal.
 
   Power: the servo needs its own 5 V supply (common GND with the Nano), an Arduino pin
   drives at most 20 mA, use a transistor or a ULN2803 for more LEDs.
@@ -33,7 +33,7 @@
 //EEPROM from address 0, no programming button and no status LED
 MobaBus mobaBus(0, MOBABUS_NO_PIN, MOBABUS_NO_PIN);
 
-MobaBus_CAN can(10, CAN_250KBPS, MCP_8MHZ, 2);
+MobaBus_CAN can(10, CAN_125KBPS, MCP_8MHZ, 2);
 
 //angle 70/110, speed 235 = 20 ms per degree, signal off 500 ms after the move (no buzzing)
 MobaBus_Servo turnout(9, 70, 110, 235, 500);
