@@ -40,6 +40,11 @@ void MobaBus_Blink::setFade(uint16_t fadeMs){
     fade = fadeMs;
 }
 
+void MobaBus_Blink::setBrightness(uint8_t min, uint8_t max){
+    minLevel = min;
+    maxLevel = max;
+}
+
 bool MobaBus_Blink::begin(){
     for(uint8_t i = 0; i < outCount; i++){
         out[i].begin();
@@ -86,8 +91,8 @@ void MobaBus_Blink::loop(){
     for(uint8_t i = 0; i < outCount; i++){
         uint32_t p = (phase + (uint32_t)i * (period / 2)) % period;
         uint8_t l = levelAt(p);
-        if(!out[i].isDimmable()) l = l >= 128 ? 255 : 0;
-        out[i].setLevel(l);
+        if(out[i].isDimmable()) out[i].setLevel(MobaBus_scaleLevel(l, minLevel, maxLevel));
+        else out[i].set(l >= 128);
     }
 }
 
@@ -115,6 +120,8 @@ bool MobaBus_Blink::getCV(uint8_t index, uint8_t &value){
     uint16_t v;
     if(index == 0) v = period / 10;
     else if(index == 1) v = fade / 10;
+    else if(index == 2) v = maxLevel;
+    else if(index == 3) v = minLevel;
     else return false;
     value = v > 255 ? 255 : v;
     return true;
@@ -132,5 +139,7 @@ bool MobaBus_Blink::setCV(uint8_t index, uint8_t value){
         fade = (uint16_t)value * 10;
         return true;
     }
+    if(index == 2){ maxLevel = value; return true; }
+    if(index == 3){ minLevel = value; return true; }
     return false;
 }

@@ -120,15 +120,26 @@ void MobaBus_Module::setCVStorage(int16_t eepromAddress){
     _cvStorage = eepromAddress;
 }
 
+bool MobaBus_Module::cvAreaOwned(){
+    return _cvStorage >= 0 && EEPROM.read(_cvStorage + MODULE_CV_OWNER) == _moduleTypeID;
+}
+
+void MobaBus_Module::claimCVArea(){
+    if(_cvStorage < 0 || cvAreaOwned()) return;
+    EEPROM.put(_cvStorage, (uint16_t)0);
+    EEPROM.update(_cvStorage + 26, 0);
+    EEPROM.update(_cvStorage + MODULE_CV_OWNER, _moduleTypeID);
+}
+
 uint16_t MobaBus_Module::cvAddress(){
-    if(_cvStorage < 0 || EEPROM.read(_cvStorage + 26) != MODULE_CV_ADDRESS_MARK) return 0;
+    if(!cvAreaOwned() || EEPROM.read(_cvStorage + 26) != MODULE_CV_ADDRESS_MARK) return 0;
     uint16_t a;
     EEPROM.get(_cvStorage + 27, a);
     return a;
 }
 
 void MobaBus_Module::loadCVs(){
-    if(_cvStorage < 0) return;
+    if(!cvAreaOwned()) return;
     uint16_t mask;
     EEPROM.get(_cvStorage, mask);
     if(mask == 0xFFFF) return;              //erased EEPROM
@@ -166,6 +177,7 @@ uint8_t MobaBus_Module::writeCV(uint16_t cv, uint8_t value){
             if(a == 0 || a > 0x3FFF) return CV_INVALID;
             programmAddress(a);
             if(_cvStorage >= 0){
+                claimCVArea();
                 EEPROM.update(_cvStorage + 26, MODULE_CV_ADDRESS_MARK);
                 EEPROM.put(_cvStorage + 27, a);
             }
@@ -175,7 +187,7 @@ uint8_t MobaBus_Module::writeCV(uint16_t cv, uint8_t value){
         case 8:{
             if(value != 8) return CV_INVALID;
             //back to the sketch: restore the remembered sketch values, forget the CV address
-            if(_cvStorage >= 0){
+            if(cvAreaOwned()){
                 uint16_t mask;
                 EEPROM.get(_cvStorage, mask);
                 if(mask != 0xFFFF){
@@ -203,6 +215,7 @@ uint8_t MobaBus_Module::writeCV(uint16_t cv, uint8_t value){
     if(!getCV(i, before)) return CV_UNKNOWN;
     if(!setCV(i, value)) return CV_INVALID;
     if(_cvStorage >= 0 && i < MODULE_MAX_CVS){
+        claimCVArea();
         uint16_t mask;
         EEPROM.get(_cvStorage, mask);
         if(mask == 0xFFFF) mask = 0;

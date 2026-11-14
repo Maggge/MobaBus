@@ -251,18 +251,22 @@ void MobaBus::pollInterfaces(){
 void MobaBus::begin(bool routing, void (*firstboot)()){
     this->routing = routing;
     if(useEEPROM){
-        pinMode(progPin, INPUT_PULLUP);
-        progInput.attach(progPin);
-        pinMode(led, OUTPUT);
-        //the LED shows the start for a second, loop() switches it off
-        digitalWrite(led, HIGH);
-        ledState = true;
-        ledOnSince = millis();
-        ledStartup = true;
-        if(digitalRead(progPin) == LOW){
-            Serial.print(F("MobaBus: programming pin "));
-            Serial.print(progPin);
-            Serial.println(F(" is LOW at start, ignored until it is released"));
+        if(progPin != MOBABUS_NO_PIN){
+            pinMode(progPin, INPUT_PULLUP);
+            progInput.attach(progPin);
+            if(digitalRead(progPin) == LOW){
+                Serial.print(F("MobaBus: programming pin "));
+                Serial.print(progPin);
+                Serial.println(F(" is LOW at start, ignored until it is released"));
+            }
+        }
+        if(led != MOBABUS_NO_PIN){
+            pinMode(led, OUTPUT);
+            //the LED shows the start for a second, loop() switches it off
+            digitalWrite(led, HIGH);
+            ledState = true;
+            ledOnSince = millis();
+            ledStartup = true;
         }
         if(EEPROM.read(eepromStart) != 21){
             if(firstboot != NULL){
@@ -317,7 +321,8 @@ bool MobaBus::loop(MobaBus_Packet *pkg){
 }
 
 uint32_t MobaBus::progButton(){
-    if(!useEEPROM) return 0;    //progPin is not configured without EEPROM
+    //progPin is not configured without EEPROM
+    if(!useEEPROM || progPin == MOBABUS_NO_PIN) return 0;
     if(!progArmed){
         //a pin that is LOW from the start is no pressed button
         if(progInput.read()){
@@ -473,7 +478,7 @@ void MobaBus::endAddressing(){
 }
 
 void MobaBus::setLed(bool on){
-    if(!useEEPROM) return;
+    if(!useEEPROM || led == MOBABUS_NO_PIN) return;
     if(on != ledState){
         ledState = on;
         digitalWrite(led, on);
@@ -546,9 +551,9 @@ void MobaBus::addressingLoop(MobaBus_Packet *pkg, bool received, uint32_t presse
 void MobaBus::reset(){
     Serial.println(F("Reset...."));
     for(int i = 0; i < 10; i++){
-        digitalWrite(led, HIGH);
+        setLed(true);
         delay(200);
-        digitalWrite(led, LOW);
+        setLed(false);
         delay(200);
     }
     if(useEEPROM){
@@ -560,7 +565,7 @@ void MobaBus::reset(){
             EEPROM.update(i, 0);
         }
     }
-    digitalWrite(led, HIGH);
+    setLed(true);
     Serial.println(F("Reboot"));
     delay(1000);
     wdt_enable(WDTO_15MS);

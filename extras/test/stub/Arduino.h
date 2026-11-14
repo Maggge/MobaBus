@@ -22,11 +22,13 @@ inline uint32_t millis(){ return fakeMillis; }
 inline uint32_t micros(){ return fakeMillis * 1000; }
 inline void delay(unsigned long ms){ fakeMillis += ms; }
 extern int pinLevel[100]; extern int pinWrites[100]; extern int pinPwm[100]; extern int pwmWrites[100];
-inline int digitalRead(int p){ return pinLevel[p]; }
-inline void digitalWrite(int p, int v){ pinLevel[p] = v; pinWrites[p]++; }
+extern int badPin;   //access to a pin that does not exist (eg. MOBABUS_NO_PIN)
+inline bool pinOk(int p){ if(p < 0 || p >= 100){ badPin++; return false; } return true; }
+inline int digitalRead(int p){ return pinOk(p) ? pinLevel[p] : 0; }
+inline void digitalWrite(int p, int v){ if(pinOk(p)){ pinLevel[p] = v; pinWrites[p]++; } }
 inline void analogWrite(int p, int v){ pinPwm[p] = v; pwmWrites[p]++; pinLevel[p] = v > 127; }
 inline int analogRead(int){ return 512; }
-inline void pinMode(int, int){}
+inline void pinMode(int p, int){ pinOk(p); }
 inline bool digitalPinHasPWM(int p){ return p == 3 || p == 5 || p == 6 || p == 9 || p == 10 || p == 11 || p == 44 || p == 45 || p == 46; }
 inline int digitalPinToInterrupt(int p){ return p == 2 ? 0 : p == 3 ? 1 : NOT_AN_INTERRUPT; }
 inline void attachInterrupt(int, void (*)(void), int){}

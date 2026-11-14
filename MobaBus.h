@@ -49,6 +49,9 @@
 
 //EEPROM storage: 1 marker byte, MODULE_MAX_CONFIG_SIZE bytes for every module slot
 //(address, state), then MODULE_CV_SIZE bytes for the CVs of every module
+//no button or no status LED (MobaBus with EEPROM)
+#define MOBABUS_NO_PIN 255
+
 #define MOBABUS_EEPROM_SIZE (1 + MAX_MODULES * (MODULE_MAX_CONFIG_SIZE + MODULE_CV_SIZE))
 
 class MobaBus{
@@ -118,6 +121,8 @@ public:
      *                short press = next module
      *                hold 10s: the MobaBus storage is erased and the board reboots
      * @param statusLed shows the module that is addressed
+     * MOBABUS_NO_PIN for progPin and statusLed: no button and no LED, eg. when all
+     * modules get their address from the sketch and every pin is needed
      * Attention: 8 and 9 are the brake pins of the Arduino Motor Shield
      */
     MobaBus(uint16_t EEPROMstart, uint8_t progPin = 8, uint8_t statusLed = 9);

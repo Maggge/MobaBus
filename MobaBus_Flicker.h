@@ -41,7 +41,8 @@ private:
     MobaBus_LightOutput out[2];
     uint8_t outCount;
     uint8_t mode;
-    uint8_t brightness = 255;
+    uint8_t brightness = 255;   //highest level
+    uint8_t minLevel = 0;       //lowest level while it is on
     bool on = false;
     uint8_t level[2] = {0, 0};
     uint32_t lastStep[2] = {0, 0};
@@ -52,8 +53,9 @@ public:
     MobaBus_Flicker(MobaBus_LightOutput out, MobaBus_FlickerMode mode = FLICKER_CANDLE);
     MobaBus_Flicker(MobaBus_LightOutput out1, MobaBus_LightOutput out2, MobaBus_FlickerMode mode = FLICKER_FIRE);
 
-    //highest brightness 0..255
+    //highest brightness 0..255, the flame never gets darker than min
     void setBrightness(uint8_t max);
+    void setBrightness(uint8_t min, uint8_t max);
 
     bool begin();
     void loop();
@@ -63,8 +65,8 @@ public:
     void setOn(bool on);
     bool isOn();
 
-    //CV33 brightness, CV34 mode (0 candle, 1 fire)
-    uint8_t cvCount() override { return 2; }
+    //CV33 brightness max, CV34 mode (0 candle, 1 fire), CV35 brightness min
+    uint8_t cvCount() override { return 3; }
     bool getCV(uint8_t index, uint8_t &value) override;
     bool setCV(uint8_t index, uint8_t value) override;
 };

@@ -49,6 +49,17 @@ void MobaBus_House::setSwitchTimes(uint16_t startupSec, uint16_t shutdownSec){
     shutdown = shutdownSec;
 }
 
+void MobaBus_House::setBrightness(uint8_t min, uint8_t max){
+    minLevel = min;
+    maxLevel = max;
+}
+
+void MobaBus_House::light(MobaBus_LightOutput &out){
+    //without PWM a low brightness must not switch the light off
+    if(out.isDimmable()) out.setLevel(maxLevel);
+    else out.set(true);
+}
+
 bool MobaBus_House::due(uint32_t now, uint32_t at){
     return (int32_t)(now - at) >= 0;    //overflow safe for times up to 24 days
 }
@@ -76,7 +87,7 @@ void MobaBus_House::setOn(bool on){
     if(on){
         this->on = true;
         stopping = false;
-        main.set(true);
+        light(main);
         for(uint8_t i = 0; i < roomCount; i++){
             Room &r = rooms[i];
             //dark rooms come on one after another, lit ones keep their time
@@ -116,13 +127,13 @@ void MobaBus_House::loop(){
             }
             else if(r.type == ROOM_TV && r.out.isDimmable() && (int16_t)((uint16_t)now - r.tvNext) >= 0){
                 //a TV changes its brightness with every scene, sometimes a fast flicker
-                r.out.setLevel(random(40, 256));
+                r.out.setLevel(MobaBus_scaleLevel(random(256), minLevel, maxLevel));
                 r.tvNext = (uint16_t)now + (random(10) == 0 ? random(30, 80) : random(150, 900));
             }
         }
         else if(on && due(now, r.next)){
             r.lit = true;
-            r.out.set(true);
+            light(r.out);
             r.tvNext = (uint16_t)now;
             r.next = now + randomMs(onMin, onMax);
         }
@@ -165,6 +176,8 @@ bool MobaBus_House::getCV(uint8_t index, uint8_t &value){
         case 3: sec = offMax; break;
         case 4: sec = startup; break;
         case 5: sec = shutdown; break;
+        case 6: value = maxLevel; return true;
+        case 7: value = minLevel; return true;
         default: return false;
     }
     sec = (sec + 5) / 10;
@@ -181,6 +194,15 @@ bool MobaBus_House::setCV(uint8_t index, uint8_t value){
         case 3: if(sec < offMin) return false; offMax = sec; return true;
         case 4: startup = sec; return true;
         case 5: shutdown = sec; return true;
+        case 6:
+            maxLevel = value;
+            //the lights that are on take the new brightness at once
+            if(on || stopping) light(main);
+            for(uint8_t i = 0; i < roomCount; i++){
+                if(rooms[i].lit && rooms[i].type != ROOM_TV) light(rooms[i].out);
+            }
+            return true;
+        case 7: minLevel = value; return true;
     }
     return false;
 }

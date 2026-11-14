@@ -61,7 +61,10 @@ private:
     //seconds
     uint16_t onMin = 120, onMax = 900, offMin = 60, offMax = 1200;
     uint16_t startup = 60, shutdown = 180;
+    uint8_t maxLevel = 255;     //lit rooms and the permanent light (dimmable outputs)
+    uint8_t minLevel = 40;      //darkest scene of a TV
     void report();
+    void light(MobaBus_LightOutput &out);
     static bool due(uint32_t now, uint32_t at);
     static uint32_t randomMs(uint16_t minSec, uint16_t maxSec);
 public:
@@ -76,6 +79,8 @@ public:
     void setRoomTimes(uint16_t onMinSec, uint16_t onMaxSec, uint16_t offMinSec, uint16_t offMaxSec);
     //the rooms come on within startupSec, go dark within shutdownSec
     void setSwitchTimes(uint16_t startupSec, uint16_t shutdownSec);
+    //brightness 0..255 of the lights (max) and of the darkest TV scene (min)
+    void setBrightness(uint8_t min, uint8_t max);
 
     bool begin();
     void loop();
@@ -86,8 +91,8 @@ public:
     bool isOn();
 
     //in 10 s: CV33 lit min, CV34 lit max, CV35 dark min, CV36 dark max,
-    //CV37 startup, CV38 shutdown
-    uint8_t cvCount() override { return 6; }
+    //CV37 startup, CV38 shutdown; CV39 brightness max, CV40 brightness min (TV)
+    uint8_t cvCount() override { return 8; }
     bool getCV(uint8_t index, uint8_t &value) override;
     bool setCV(uint8_t index, uint8_t value) override;
 };

@@ -83,6 +83,11 @@ void MobaBus_LightOutput::setLevel(uint8_t level){
     }
 }
 
+uint8_t MobaBus_scaleLevel(uint8_t level, uint8_t min, uint8_t max){
+    //min > max is allowed, the range is then inverted
+    return min + ((int16_t)max - min) * level / 255;
+}
+
 void MobaBus_seedRandom(){
     static bool seeded = false;
     if(seeded) return;

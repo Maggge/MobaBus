@@ -20,7 +20,8 @@
 #undef private
 #undef protected
 #include <deque>
-uint32_t fakeMillis = 1000; int pinLevel[100]; int pinWrites[100]; int pinPwm[100]; int pwmWrites[100];
+#include <algorithm>
+uint32_t fakeMillis = 1000; int pinLevel[100]; int pinWrites[100]; int pinPwm[100]; int pwmWrites[100]; int badPin = 0;
 SerialStub Serial; EEPROMClass EEPROM; TwoWire Wire; std::mt19937 rng(42);
 int fails = 0;
 #define CHECK(c, ...) do{ if(!(c)){ printf("FAIL line %d: ", __LINE__); printf(__VA_ARGS__); printf("\n"); fails++; } }while(0)
@@ -94,6 +95,35 @@ static void testInterfaceAttach(){
   struct Dead : FakeBus { bool begin(){ return false; } } dead;
   MobaBus mb; CHECK(mb.attachInterface(&dead) == 254, "interface without hardware is not attached");
   MobaBus_Packet p; CHECK(!mb.loop(&p), "no packets from it");
+}
+
+// EEPROM without button and LED: every pin of a Nano is used, the addresses come from the sketch
+static void testNoPins(){
+  memset(EEPROM.mem, 0, sizeof(EEPROM.mem)); badPin = 0;
+  { MobaBus mb(800, MOBABUS_NO_PIN, MOBABUS_NO_PIN); mb.begin(); MobaBus_Servo s(32, 70, 110, 200, 100); s.setAddress(730);
+    mb.attachModule(&s); s.setTurnout(true, true);
+    CHECK(s.writeCV(33, 60) == CV_OK, "CV written without button and LED");
+    bool rb = false; try { run(mb, 12000, 100); } catch(Rebooted&){ rb = true; }
+    CHECK(!rb, "no reset without a button"); }
+  { MobaBus mb(800, MOBABUS_NO_PIN, MOBABUS_NO_PIN); mb.begin(); MobaBus_Servo s(32, 70, 110, 200, 100); s.setAddress(730);
+    mb.attachModule(&s); uint8_t v = 0; s.readCV(33, v);
+    CHECK(s.servo.writes[0] == 110 && v == 60, "position and CV survive the restart (%d, CV33 = %d)", s.servo.writes[0], v); }
+  CHECK(badPin == 0, "MOBABUS_NO_PIN is never used as a pin (%d accesses)", badPin);
+
+  // the CV area belongs to the module type: another module in the slot (changed sketch)
+  // does not take over the CVs and the CV address of the servo
+  { MobaBus mb(800, MOBABUS_NO_PIN, MOBABUS_NO_PIN); mb.begin(); MobaBus_Servo s(32, 70, 110, 200, 100); s.setAddress(730);
+    mb.attachModule(&s); s.writeCV(34, 1); s.writeCV(1, 0xD2); s.writeCV(9, 0x04);
+    CHECK(s.address() == 1234, "servo moved to 1234 by CV"); }
+  uint8_t sketchCV = 0, cv = 0;
+  { MobaBus plain; plain.begin(); MobaBus_Flicker f(MobaBus_LightOutput(5)); f.setAddress(740); plain.attachModule(&f); f.readCV(34, sketchCV); }
+  { MobaBus mb(800, MOBABUS_NO_PIN, MOBABUS_NO_PIN); mb.begin(); MobaBus_Flicker f(MobaBus_LightOutput(5)); f.setAddress(740);
+    mb.attachModule(&f); f.readCV(34, cv);
+    CHECK(f.address() == 740 && cv == sketchCV, "other module type ignores the old CVs (address %d, CV34 %d/%d)", f.address(), cv, sketchCV);
+    CHECK(f.writeCV(33, 77) == CV_OK, "the new module writes its own CV"); }
+  { MobaBus mb(800, MOBABUS_NO_PIN, MOBABUS_NO_PIN); mb.begin(); MobaBus_Flicker f(MobaBus_LightOutput(5)); f.setAddress(740);
+    mb.attachModule(&f); f.readCV(33, cv); uint8_t mode = 9; f.readCV(34, mode);
+    CHECK(cv == 77 && mode == sketchCV && f.address() == 740, "and keeps it over a restart (CV33 %d, CV34 %d)", cv, mode); }
 }
 
 // state survives a restart: output and servo
@@ -178,6 +208,81 @@ static void testFlicker(){
   CHECK(pinLevel[33] == HIGH, "output without PWM lights steadily");
   uint8_t off[2] = {0, 1}; mb.sendPkg(ACCESSORIE, 910, SET, 2, off); run(mb, 200);
   CHECK(pinPwm[3] == 0, "candle off");
+}
+
+// PWM value of a perceived level, through a probe output on pin 11
+static int pwmOf(uint8_t level){ MobaBus_LightOutput probe(11); probe.begin(); probe.setLevel(level); return pinPwm[11]; }
+
+// brightness CVs: the effects stay between min and max
+static void testBrightness(){
+  memset(EEPROM.mem, 0, sizeof(EEPROM.mem));
+  CHECK(MobaBus_scaleLevel(0, 50, 100) == 50 && MobaBus_scaleLevel(255, 50, 100) == 100 && MobaBus_scaleLevel(255, 0, 255) == 255,
+        "levels are scaled into min..max");
+  int p60 = pwmOf(60), p70 = pwmOf(70), p120 = pwmOf(120), p150 = pwmOf(150);
+  MobaBus mb(1500, MOBABUS_NO_PIN, MOBABUS_NO_PIN); mb.begin();
+  MobaBus_Flicker fire(MobaBus_LightOutput(3), FLICKER_FIRE); fire.setAddress(930); mb.attachModule(&fire);
+  MobaBus_Flicker steady(MobaBus_LightOutput(33)); steady.setAddress(931); mb.attachModule(&steady);
+  MobaBus_Blink bulb(MobaBus_LightOutput(46), 1000); bulb.setAddress(932); mb.attachModule(&bulb);
+  MobaBus_House h; h.addRoom(MobaBus_LightOutput(5)); h.addRoom(MobaBus_LightOutput(6), ROOM_TV); h.addRoom(MobaBus_LightOutput(36));
+  h.setRoomTimes(30, 40, 30, 40); h.setSwitchTimes(1, 1); h.setAddress(933); mb.attachModule(&h);
+  CHECK(fire.writeCV(33, 120) == CV_OK && fire.writeCV(35, 70) == CV_OK, "flicker CV33 max, CV35 min");
+  CHECK(steady.writeCV(33, 10) == CV_OK, "low brightness on an output without PWM");
+  CHECK(bulb.writeCV(35, 150) == CV_OK && bulb.writeCV(36, 60) == CV_OK, "blink CV35 max, CV36 min");
+  CHECK(h.writeCV(39, 120) == CV_OK && h.writeCV(40, 60) == CV_OK, "house CV39 max, CV40 min");
+  uint8_t on[2] = {1, 1};
+  for(uint16_t a = 930; a <= 933; a++) mb.sendPkg(ACCESSORIE, a, SET, 2, on);
+  int lo = 9999, hi = 0, blo = 9999, bhi = 0, tlo = 9999, thi = 0;
+  run(mb, 100);    //the SET packets are delivered in loop()
+  for(int t = 0; t < 1000; t++){
+    run(mb, 10);
+    lo = std::min(lo, pinPwm[3]); hi = std::max(hi, pinPwm[3]);
+    blo = std::min(blo, pinPwm[46]); bhi = std::max(bhi, pinPwm[46]);
+    if(pinPwm[6] > 0){ tlo = std::min(tlo, pinPwm[6]); thi = std::max(thi, pinPwm[6]); }
+  }
+  CHECK(lo >= p70 && hi <= p120 && hi > lo, "fire flickers between min and max (%d..%d, range %d..%d)", lo, hi, p70, p120);
+  CHECK(pinLevel[33] == HIGH, "output without PWM still lights");
+  CHECK(blo == p60 && bhi == p150, "blink between min and max (%d..%d, want %d..%d)", blo, bhi, p60, p150);
+  CHECK(pinPwm[5] == p120 && pinLevel[36] == HIGH, "lit room at max (%d, want %d), room without PWM on", pinPwm[5], p120);
+  CHECK(tlo >= p60 && thi <= p120 && thi > tlo, "TV between min and max (%d..%d)", tlo, thi);
+  h.writeCV(39, 150); run(mb, 50);
+  CHECK(pinPwm[5] == p150, "a lit room takes a new max at once (%d)", pinPwm[5]);
+  // the CVs survive a restart
+  { MobaBus mb2(1500, MOBABUS_NO_PIN, MOBABUS_NO_PIN); mb2.begin(); MobaBus_Flicker f2(MobaBus_LightOutput(3), FLICKER_FIRE);
+    f2.setAddress(930); mb2.attachModule(&f2); uint8_t v = 0; f2.readCV(35, v);
+    CHECK(v == 70, "flicker min after a restart (%d)", v); }
+}
+
+// inverted inputs and outputs over CVs
+static void testInvert(){
+  memset(EEPROM.mem, 0, sizeof(EEPROM.mem));
+  struct Capture : FakeBus { uint8_t last = 0xEE; int infos = 0;
+    bool Send(MobaDevType t, uint16_t, uint8_t, MobaCmd c, uint8_t len, uint8_t *d){ if(t == FEEDBACK && c == INFO && len){ last = d[0]; infos++; } return true; } } bus;
+  for(int p = 20; p < 28; p++) pinLevel[p] = HIGH;     //pull-up, all free
+  { MobaBus mb(1700, MOBABUS_NO_PIN, MOBABUS_NO_PIN); mb.begin(); mb.attachInterface(&bus);
+    MobaBus_Sensor s(20, 21, 22, 23, 24, 25, 26, 27, true); s.setAddress(3); mb.attachModule(&s); run(mb, 200);
+    CHECK(bus.last == 0x00, "all inputs free (%02x)", bus.last);
+    CHECK(s.writeCV(33, 0x81) == CV_OK, "CV33 inverts inputs 1 and 8");
+    run(mb, 200);
+    CHECK(bus.last == 0x81, "inverted inputs are reported at once (%02x)", bus.last);
+    pinLevel[20] = LOW; pinLevel[21] = LOW; run(mb, 200);
+    CHECK(bus.last == 0x82, "input 1 free when pulled low, input 2 occupied (%02x)", bus.last); }
+  { MobaBus mb(1700, MOBABUS_NO_PIN, MOBABUS_NO_PIN); mb.begin(); mb.attachInterface(&bus);
+    MobaBus_Sensor s(20, 21, 22, 23, 24, 25, 26, 27, true); s.setAddress(3); mb.attachModule(&s); run(mb, 200);
+    CHECK(bus.last == 0x82, "inversion survives a restart (%02x)", bus.last); }
+
+  { MobaBus mb(1700, MOBABUS_NO_PIN, MOBABUS_NO_PIN); mb.begin();
+    MobaBus_Output o(37, false); o.setAddress(940); mb.attachModule(&o); o.setTurnout(true);
+    CHECK(pinLevel[37] == HIGH, "output on");
+    CHECK(o.writeCV(33, 1) == CV_OK && pinLevel[37] == LOW, "CV33 = 1 inverts at once");
+    CHECK(o.writeCV(33, 2) == CV_INVALID, "CV33 only 0 or 1");
+    MobaBus_Output_2pin c(38, 39, false, 200); c.setAddress(941); mb.attachModule(&c);
+    CHECK(pinLevel[38] == LOW && pinLevel[39] == LOW, "coils off");
+    CHECK(c.writeCV(34, 1) == CV_OK && pinLevel[38] == HIGH && pinLevel[39] == HIGH, "CV34 inverts the coils"); }
+  pinLevel[37] = HIGH; pinLevel[38] = LOW;
+  { MobaBus mb(1700, MOBABUS_NO_PIN, MOBABUS_NO_PIN); mb.begin();
+    MobaBus_Output o(37, false); o.setAddress(940); mb.attachModule(&o);
+    MobaBus_Output_2pin c(38, 39, false, 200); c.setAddress(941); mb.attachModule(&c);
+    CHECK(pinLevel[37] == LOW && pinLevel[38] == HIGH, "inverted outputs after a restart"); }
 }
 
 static void testBlink(){
@@ -429,6 +534,7 @@ int main(){
     MobaBus x; x.attachInterface(&bus); x.attachInterface(&bad); uint8_t d = 0;
     CHECK(x.sendPkg(ACCESSORIE, 5, SET, 1, &d) == 1, "one failed interface reported"); }
 
+  testNoPins();
   testSketchAddress();
   testLocalDelivery();
   testInterfaceAttach();
@@ -437,6 +543,8 @@ int main(){
   testHouse();
   testFlicker();
   testBlink();
+  testBrightness();
+  testInvert();
   testLightOutputPCA();
   testReaddress();
   testUart();

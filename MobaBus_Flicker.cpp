@@ -40,6 +40,11 @@ void MobaBus_Flicker::setBrightness(uint8_t max){
     brightness = max;
 }
 
+void MobaBus_Flicker::setBrightness(uint8_t min, uint8_t max){
+    minLevel = min;
+    brightness = max;
+}
+
 bool MobaBus_Flicker::begin(){
     MobaBus_seedRandom();
     for(uint8_t i = 0; i < outCount; i++){
@@ -60,7 +65,9 @@ void MobaBus_Flicker::setOn(bool on){
         if(on){
             level[i] = 200;
             interval[i] = 0;
-            out[i].setLevel((uint16_t)level[i] * brightness / 255);
+            //without PWM it only lights steadily, a low brightness must not switch it off
+            if(out[i].isDimmable()) out[i].setLevel(MobaBus_scaleLevel(level[i], minLevel, brightness));
+            else out[i].set(true);
         }
         else{
             out[i].set(false);
@@ -92,7 +99,7 @@ void MobaBus_Flicker::step(uint8_t i){
     }
     //halfway to the target, the flame does not jump
     level[i] = (level[i] + target) / 2;
-    out[i].setLevel((uint16_t)level[i] * brightness / 255);
+    out[i].setLevel(MobaBus_scaleLevel(level[i], minLevel, brightness));
 }
 
 void MobaBus_Flicker::loop(){
@@ -130,6 +137,7 @@ void MobaBus_Flicker::processPkg(MobaBus_Packet *pkg){
 bool MobaBus_Flicker::getCV(uint8_t index, uint8_t &value){
     if(index == 0){ value = brightness; return true; }
     if(index == 1){ value = mode; return true; }
+    if(index == 2){ value = minLevel; return true; }
     return false;
 }
 
@@ -140,5 +148,6 @@ bool MobaBus_Flicker::setCV(uint8_t index, uint8_t value){
         mode = value;
         return true;
     }
+    if(index == 2){ minLevel = value; return true; }
     return false;
 }

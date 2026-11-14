@@ -36,7 +36,11 @@ void setup() {
 }
 ```
 
-All settings (angles, speed, times) come from the sketch, the EEPROM only keeps addresses and states.
+All settings (angles, speed, times) come from the sketch. The EEPROM keeps addresses, states and settings that were
+changed over the bus (see CVs below).
+
+`MobaBus mobaBus(0, MOBABUS_NO_PIN, MOBABUS_NO_PIN)` uses the EEPROM from address 0 without button and status LED,
+for boards where every module has a sketch address and every pin is needed (see `examples/nano_module`).
 
 With `MobaBus mobaBus(EEPROMstart, progPin, statusLed)` modules without sketch address can get their address with
 a button (to GND) and a status LED. This allows one firmware for many identical boards:
@@ -55,10 +59,15 @@ the Arduino Motor Shield, these are its brake pins.
 
 ## Configuration over the bus (CVs)
 
-Settings can be changed while the layout runs, with "POM accessory" (programming on the main for accessory
-decoders) of a control software or `extras/z21test.py` of MobaStation, eg. `z21test.py 192.168.0.111 cv 1020 33 50`.
-MobaStation forwards it to the module with this address (CONFIG_WRITE/CONFIG_READ on the bus).
-Written values are stored in the EEPROM and win over the sketch until CV8 = 8.
+Settings can be changed while the layout runs, on the MobaBus page of the MobaStation web interface (ESP firmware),
+with "POM accessory" (programming on the main for accessory decoders) of a control software or with
+`extras/z21test.py` of MobaStation, eg. `z21test.py 192.168.0.111 cv 1020 33 50`.
+MobaStation forwards it to the module with this address (CONFIG_WRITE/CONFIG_READ on the bus). Feedback modules
+(`MobaBus_Sensor`) are only reached over the web interface, the Z21 protocol has no CV command for R-Bus modules.
+
+Written values are stored in the EEPROM and win over the sketch until CV8 = 8, they survive a new upload of the sketch.
+The EEPROM slot of a module remembers the module type: when the sketch puts another module type into the slot (eg.
+modules added or reordered), its old CVs are dropped and the new module starts with the sketch values.
 
 | CV | Meaning |
 |---|---|
@@ -67,18 +76,35 @@ Written values are stored in the EEPROM and win over the sketch until CV8 = 8.
 | 8 | manufacturer 13 (DIY), write 8 = back to the values of the sketch |
 | 30, 31 | type id and number of addresses of the module (read only) |
 
-Module CVs (times in 10 ms or 10 s steps):
+Module CVs (times in 10 ms or 10 s steps, brightness 0..255):
 
-| Module | CV33 | CV34 | CV35 | CV36 | CV37 | CV38 |
-|---|---|---|---|---|---|---|
-| Servo, ServoPCA | angle 0 | angle 1 | speed | auto off (10 ms) | | |
-| Output_2pin | auto off (10 ms) | | | | | |
-| House | lit min (10 s) | lit max | dark min | dark max | startup | shutdown |
-| Flicker | brightness | 0 candle, 1 fire | | | | |
-| Blink | period (10 ms) | fade (10 ms) | | | | |
+| Module | CV33 | CV34 | CV35 | CV36 | CV37 | CV38 | CV39 | CV40 |
+|---|---|---|---|---|---|---|---|---|
+| Servo, ServoPCA | angle 0 | angle 1 | speed | auto off (10 ms) | | | | |
+| Sensor | inverted inputs (bit 0 = input 1) | | | | | | | |
+| Output | inverted (0/1) | | | | | | | |
+| Output_2pin | auto off (10 ms) | inverted (0/1) | | | | | | |
+| House | lit min (10 s) | lit max | dark min | dark max | startup | shutdown | brightness max | min (darkest TV scene) |
+| Flicker | brightness max | 0 candle, 1 fire | brightness min | | | | | |
+| Blink | period (10 ms) | fade (10 ms) | brightness max (on) | min (off phase) | | | | |
+
+The brightness CVs work on dimmable outputs (PWM pin or PCA9685), an output without PWM is simply on.
+The effects scale their levels into min..max: a flame never gets darker than min, a bulb with min > 0 glows on.
 
 A changed servo angle is taken at once when the servo stands in this position, so a turnout can be adjusted while
 watching it. `MobaBus::discover()` asks all modules for an ANNOUNCE (type, address, type id), the base for a module list.
+
+## Examples
+
+| Example | What it shows |
+|---|---|
+| `nano_module` | a complete module on a Nano: servo turnout, house with TV, fire, light and 8 sensors, no button needed |
+| `servo` | servo turnout with programming button and status LED |
+| `servo16x` | 16 servo turnouts on a PCA9685 |
+| `standardIO` | outputs, a double coil turnout and 8 sensors |
+| `house`, `candle`, `crossing` | the light effects on Nano pins |
+| `pca_lights` | all light effects on one PCA9685 |
+| `bus_sniffer` | prints every packet on the bus |
 
 ## Light effects
 
@@ -119,6 +145,8 @@ Three effect modules make the loop of the station about 10 % slower.
 
 - `MobaBus_CAN(cs, speed, clock, interruptPin)`: MCP2515 module. With the interrupt pin the controller is only read
   when a message waits, 255 = no interrupt pin (polled over SPI). An interface without hardware is not attached.
+  The speed must be the same on all modules and on MobaStation (`MOBABUS_CAN_SPEED`, default `CAN_125KBPS`),
+  `clock` is the crystal of the module (`MCP_8MHZ` on most cheap boards).
 - `MobaBus_UART(stream)`: text lines `#type,address,port,cmd,len,data...`, read without waiting.
 
 ## Development

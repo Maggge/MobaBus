@@ -70,6 +70,9 @@ public:
     uint8_t level();
 };
 
+//level 0..255 of an effect into the range min..max of the module (brightness CVs)
+uint8_t MobaBus_scaleLevel(uint8_t level, uint8_t min, uint8_t max);
+
 //seed random() once from analog noise and the time, used by the light effects
 void MobaBus_seedRandom();
 

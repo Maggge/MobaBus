@@ -34,9 +34,14 @@ MobaBus_Sensor::MobaBus_Sensor(uint8_t pin1, uint8_t pin2, uint8_t pin3, uint8_t
     pin[7] = pin8;
 }
 
+void MobaBus_Sensor::setInverted(uint8_t mask){
+    invertMask = mask;
+}
+
 bool MobaBus_Sensor::readPin(uint8_t i){
     //with pull-up the input is active when it is pulled to GND
-    return digitalRead(pin[i]) ? !pullUp : pullUp;
+    bool active = digitalRead(pin[i]) ? !pullUp : pullUp;
+    return active != (bool)(invertMask & (1 << i));
 }
 
 bool MobaBus_Sensor::begin(){
@@ -91,6 +96,19 @@ void MobaBus_Sensor::processPkg(MobaBus_Packet *pkg){
     }
 }
 
+bool MobaBus_Sensor::getCV(uint8_t index, uint8_t &value){
+    if(index != 0) return false;
+    value = invertMask;
+    return true;
+}
+
+bool MobaBus_Sensor::setCV(uint8_t index, uint8_t value){
+    if(index != 0) return false;
+    //loop() reports the inputs that change with it
+    invertMask = value;
+    return true;
+}
+
 //----------------------   MobaBus_Output   -------------------------------------
 
 MobaBus_Output::MobaBus_Output(uint8_t pin, bool inverted) {
@@ -103,8 +121,13 @@ bool MobaBus_Output::begin(){
     pinMode(this->pin, OUTPUT);
     int32_t saved = loadState();
     state = saved > 0;
-    digitalWrite(this->pin, inverted ? !state : state);
+    started = true;
+    write();
     return true;
+}
+
+void MobaBus_Output::write(){
+    digitalWrite(pin, inverted ? !state : state);
 }
 
 void MobaBus_Output::loop() {
@@ -128,11 +151,25 @@ void MobaBus_Output::processPkg(MobaBus_Packet *pkg){
 }
 
 void MobaBus_Output::setTurnout(bool dir){
-    digitalWrite(pin, inverted ? !dir : dir);
     state = dir;
+    write();
     saveState(dir);
     uint8_t data[] = {dir};
     controller->sendPkg(ACCESSORIE, address(), INFO, 1, data);
+}
+
+bool MobaBus_Output::getCV(uint8_t index, uint8_t &value){
+    if(index != 0) return false;
+    value = inverted;
+    return true;
+}
+
+bool MobaBus_Output::setCV(uint8_t index, uint8_t value){
+    if(index != 0 || value > 1) return false;
+    inverted = value;
+    //the CVs are applied before begin(), the pin is set up there
+    if(started) write();
+    return true;
 }
 
 //----------------------   MobaBus_Turnout_2pin   --------------------------------
@@ -150,6 +187,7 @@ bool MobaBus_Output_2pin::begin(){
     pinMode(this->pin[1], OUTPUT);
     digitalWrite(this->pin[0], inverted);
     digitalWrite(this->pin[1], inverted);
+    started = true;
     //the position is only reported, switching the coils at every start is not wanted
     int32_t saved = loadState();
     state = saved > 0;
@@ -201,13 +239,25 @@ void MobaBus_Output_2pin::setTurnout(bool dir, bool power){
 }
 
 bool MobaBus_Output_2pin::getCV(uint8_t index, uint8_t &value){
-    if(index != 0) return false;
-    value = autoPowerOff / 10 > 255 ? 255 : autoPowerOff / 10;
-    return true;
+    if(index == 0){
+        value = autoPowerOff / 10 > 255 ? 255 : autoPowerOff / 10;
+        return true;
+    }
+    if(index == 1){ value = inverted; return true; }
+    return false;
 }
 
 bool MobaBus_Output_2pin::setCV(uint8_t index, uint8_t value){
-    if(index != 0) return false;
-    autoPowerOff = (uint16_t)value * 10;
-    return true;
+    if(index == 0){
+        autoPowerOff = (uint16_t)value * 10;
+        return true;
+    }
+    if(index == 1){
+        if(value > 1) return false;
+        inverted = value;
+        //both coils off with the new level, a running pulse is cut short
+        if(started) setTurnout(state, false);
+        return true;
+    }
+    return false;
 }

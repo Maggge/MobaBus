@@ -32,6 +32,7 @@ class MobaBus_Sensor : public MobaBus_Module{
 private:
     uint8_t pin[8];
     bool pullUp;
+    uint8_t invertMask = 0;
     bool state[8] = {0,0,0,0,0,0,0,0};
     uint32_t lastChange[8] = {0,0,0,0,0,0,0,0};
     void sendStates();
@@ -44,10 +45,18 @@ public:
      */
     MobaBus_Sensor(uint8_t pin1, uint8_t pin2, uint8_t pin3, uint8_t pin4, uint8_t pin5, uint8_t pin6, uint8_t pin7, uint8_t pin8, bool pullup);
 
+    //bit i = input i+1 reports the opposite (eg. a light barrier that is LOW while free)
+    void setInverted(uint8_t mask);
+
     bool begin();
     void loop();
     void addressed() override;
     void processPkg(MobaBus_Packet *pkg);
+
+    //CV33 inverted inputs, bit 0 = input 1 ... bit 7 = input 8
+    uint8_t cvCount() override { return 1; }
+    bool getCV(uint8_t index, uint8_t &value) override;
+    bool setCV(uint8_t index, uint8_t value) override;
 };
 
 /**
@@ -58,6 +67,8 @@ private:
     uint8_t pin;
     bool inverted;
     bool state = false;
+    bool started = false;
+    void write();
 public:
     MobaBus_Output(uint8_t pin, bool inverted);
 
@@ -66,6 +77,11 @@ public:
     void addressed() override;
     void processPkg(MobaBus_Packet *pkg);
     void setTurnout(bool dir);
+
+    //CV33 inverted (1 = the pin is LOW while on)
+    uint8_t cvCount() override { return 1; }
+    bool getCV(uint8_t index, uint8_t &value) override;
+    bool setCV(uint8_t index, uint8_t value) override;
 };
 
 /**
@@ -79,7 +95,8 @@ private:
      bool state = false;
      bool active = false;
      uint32_t powerOnAt = 0;
-     uint16_t autoPowerOff;   
+     uint16_t autoPowerOff;
+     bool started = false;
 public:
     MobaBus_Output_2pin(uint8_t pin1, uint8_t pin2, bool inverted, uint16_t autoPowerOff);
 
@@ -89,8 +106,8 @@ public:
     void processPkg(MobaBus_Packet *pkg);
     void setTurnout(bool dir, bool power);
 
-    //CV33 autoPowerOff in 10 ms (0 = stays on)
-    uint8_t cvCount() override { return 1; }
+    //CV33 autoPowerOff in 10 ms (0 = stays on), CV34 inverted (1 = the pins are LOW while on)
+    uint8_t cvCount() override { return 2; }
     bool getCV(uint8_t index, uint8_t &value) override;
     bool setCV(uint8_t index, uint8_t value) override;
 };

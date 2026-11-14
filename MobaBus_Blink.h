@@ -37,6 +37,8 @@ private:
     uint8_t outCount;
     uint16_t period;
     uint16_t fade = 0;
+    uint8_t maxLevel = 255;     //on phase
+    uint8_t minLevel = 0;       //off phase, > 0 = the bulb glows on
     bool on = false;
     uint32_t start = 0;
     uint32_t lastUpdate = 0;
@@ -52,6 +54,8 @@ public:
 
     //fade in/out time in ms like a bulb, 0 = hard switching
     void setFade(uint16_t fadeMs);
+    //brightness of the on and the off phase (dimmable outputs), 0..255
+    void setBrightness(uint8_t min, uint8_t max);
 
     bool begin();
     void loop();
@@ -61,8 +65,9 @@ public:
     void setOn(bool on);
     bool isOn();
 
-    //CV33 period in 10 ms (2..255), CV34 fade in 10 ms
-    uint8_t cvCount() override { return 2; }
+    //CV33 period in 10 ms (2..255), CV34 fade in 10 ms,
+    //CV35 brightness max (on phase), CV36 brightness min (off phase)
+    uint8_t cvCount() override { return 4; }
     bool getCV(uint8_t index, uint8_t &value) override;
     bool setCV(uint8_t index, uint8_t value) override;
 };

@@ -45,8 +45,11 @@
     [2..13]   written values
     [14..25]  sketch values of these CVs, restored by CV8 = 8
     [26]      MODULE_CV_ADDRESS_MARK: [27..28] hold an address written with CV1/CV9
+    [29]      type id of the module that wrote the area, for another type (changed sketch,
+              old EEPROM content) the area is empty and the sketch values apply
 */
 #define MODULE_CV_SIZE 32
+#define MODULE_CV_OWNER 29
 #define MODULE_MAX_CVS 12
 #define MODULE_CV_ADDRESS_MARK 0xC9
 //first module specific CV, the ones below follow the NMRA meaning where possible
@@ -142,6 +145,11 @@ public:
   void loadCVs();
   //address written with CV1/CV9, 0 = none
   uint16_t cvAddress();
+private:
+  bool cvAreaOwned();
+  //take over the CV area before the first write, the values of another type are dropped
+  void claimCVArea();
+public:
 
   /**
    * Runtime state that survives a restart (turnout position, light on/off),
