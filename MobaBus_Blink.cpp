@@ -110,3 +110,27 @@ void MobaBus_Blink::processPkg(MobaBus_Packet *pkg){
         report();
     }
 }
+
+bool MobaBus_Blink::getCV(uint8_t index, uint8_t &value){
+    uint16_t v;
+    if(index == 0) v = period / 10;
+    else if(index == 1) v = fade / 10;
+    else return false;
+    value = v > 255 ? 255 : v;
+    return true;
+}
+
+bool MobaBus_Blink::setCV(uint8_t index, uint8_t value){
+    if(index == 0){
+        if(value < 2) return false;
+        period = (uint16_t)value * 10;
+        if(fade > period / 2) fade = period / 2;
+        return true;
+    }
+    if(index == 1){
+        if((uint16_t)value * 10 > period / 2) return false;
+        fade = (uint16_t)value * 10;
+        return true;
+    }
+    return false;
+}

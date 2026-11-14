@@ -84,6 +84,12 @@ public:
 
     void setOn(bool on);
     bool isOn();
+
+    //in 10 s: CV33 lit min, CV34 lit max, CV35 dark min, CV36 dark max,
+    //CV37 startup, CV38 shutdown
+    uint8_t cvCount() override { return 6; }
+    bool getCV(uint8_t index, uint8_t &value) override;
+    bool setCV(uint8_t index, uint8_t value) override;
 };
 
 #endif

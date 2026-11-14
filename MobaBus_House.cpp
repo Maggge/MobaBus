@@ -155,3 +155,32 @@ void MobaBus_House::processPkg(MobaBus_Packet *pkg){
         report();
     }
 }
+
+bool MobaBus_House::getCV(uint8_t index, uint8_t &value){
+    uint16_t sec;
+    switch(index){
+        case 0: sec = onMin; break;
+        case 1: sec = onMax; break;
+        case 2: sec = offMin; break;
+        case 3: sec = offMax; break;
+        case 4: sec = startup; break;
+        case 5: sec = shutdown; break;
+        default: return false;
+    }
+    sec = (sec + 5) / 10;
+    value = sec > 255 ? 255 : sec;
+    return true;
+}
+
+bool MobaBus_House::setCV(uint8_t index, uint8_t value){
+    uint16_t sec = (uint16_t)value * 10;
+    switch(index){
+        case 0: onMin = sec; if(onMax < onMin) onMax = onMin; return true;
+        case 1: if(sec < onMin) return false; onMax = sec; return true;
+        case 2: offMin = sec; if(offMax < offMin) offMax = offMin; return true;
+        case 3: if(sec < offMin) return false; offMax = sec; return true;
+        case 4: startup = sec; return true;
+        case 5: shutdown = sec; return true;
+    }
+    return false;
+}

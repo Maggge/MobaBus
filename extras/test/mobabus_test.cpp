@@ -271,6 +271,91 @@ static void testCan(){
   MobaBus mb3; CHECK(mb3.attachInterface(&broken) == 254, "missing MCP2515 is not attached");
 }
 
+
+// configuration over the bus: send like a command station, collect the CONFIG_INFO answer
+struct CvAnswer { bool got = false; uint16_t addr = 0; uint8_t value = 0, status = 255; };
+static CvAnswer cv(MobaBus &mb, MobaDevType type, uint16_t addr, MobaCmd cmd, uint16_t cvNum, uint8_t value = 0){
+  uint8_t d[3] = {(uint8_t)(cvNum >> 8), (uint8_t)cvNum, value};
+  mb.sendPkg(type, addr, cmd, cmd == CONFIG_WRITE ? 3 : 2, d);
+  CvAnswer a; MobaBus_Packet p;
+  for(int i = 0; i < 20; i++){
+    fakeMillis += 1;
+    if(mb.loop(&p) && p.meta.cmd == CONFIG_INFO && ((p.data[0] << 8) | p.data[1]) == cvNum){
+      a.got = true; a.addr = p.meta.address; a.value = p.data[2]; a.status = p.data[3];
+    }
+  }
+  return a;
+}
+
+static void testConfig(){
+  memset(EEPROM.mem, 0, sizeof(EEPROM.mem)); pinLevel[PROG] = HIGH;
+  {
+    MobaBus mb(600, PROG, LED); mb.begin();
+    MobaBus_Servo s(32, 70, 110, 200, 100); s.setAddress(720); mb.attachModule(&s);
+    MobaBus_Output o(31, false); o.setAddress(710); mb.attachModule(&o);
+    run(mb, 100);
+    CvAnswer a = cv(mb, ACCESSORIE, 720, CONFIG_READ, 33);
+    CHECK(a.got && a.status == CV_OK && a.value == 70 && a.addr == 720, "read servo angle0 (%d %d)", a.status, a.value);
+    a = cv(mb, ACCESSORIE, 720, CONFIG_READ, 7);  CHECK(a.value == MOBABUS_VERSION, "CV7 version");
+    a = cv(mb, ACCESSORIE, 720, CONFIG_READ, 8);  CHECK(a.value == 13, "CV8 manufacturer DIY");
+    a = cv(mb, ACCESSORIE, 720, CONFIG_READ, 30); CHECK(a.value == 3, "CV30 type id servo");
+    a = cv(mb, ACCESSORIE, 720, CONFIG_WRITE, 30, 5); CHECK(a.status == CV_READONLY, "CV30 read only");
+    a = cv(mb, ACCESSORIE, 720, CONFIG_READ, 99); CHECK(a.status == CV_UNKNOWN, "unknown CV");
+    a = cv(mb, ACCESSORIE, 720, CONFIG_WRITE, 33, 200); CHECK(a.status == CV_INVALID, "angle > 180 invalid");
+    // the turnout is in position 1: changing angle1 moves the servo at once
+    s.setTurnout(true, true); run(mb, 2000);
+    a = cv(mb, ACCESSORIE, 720, CONFIG_WRITE, 34, 100);
+    CHECK(a.status == CV_OK && a.value == 100, "write angle1");
+    run(mb, 2000);
+    CHECK(s.servo.writes.back() == 100, "servo moved to the new angle (%d)", s.servo.writes.back());
+    // address change: CV1 is kept until CV9, the answer still has the old address
+    a = cv(mb, ACCESSORIE, 710, CONFIG_WRITE, 1, 0xE9);
+    CHECK(a.status == CV_OK && o.address() == 710, "CV1 alone does not move the module");
+    a = cv(mb, ACCESSORIE, 710, CONFIG_WRITE, 9, 3);
+    CHECK(a.status == CV_OK && a.addr == 710 && o.address() == 1001, "CV1/CV9 = 1001 (%d)", o.address());
+    a = cv(mb, ACCESSORIE, 1001, CONFIG_READ, 1);
+    CHECK(a.got && a.value == 0xE9, "module answers at the new address");
+  }
+  // restart: the CV values and the CV address win over the sketch
+  {
+    MobaBus mb(600, PROG, LED); mb.begin();
+    MobaBus_Servo s(32, 70, 110, 200, 100); s.setAddress(720); mb.attachModule(&s);
+    MobaBus_Output o(31, false); o.setAddress(710); mb.attachModule(&o);
+    CHECK(s.servo.writes[0] == 100, "servo starts at the CV angle, not the sketch angle (%d)", s.servo.writes[0]);
+    CHECK(o.address() == 1001, "CV address wins over the sketch address (%d)", o.address());
+    CvAnswer a = cv(mb, ACCESSORIE, 720, CONFIG_WRITE, 8, 8);
+    CHECK(a.status == CV_OK, "CV8 = 8");
+    a = cv(mb, ACCESSORIE, 720, CONFIG_READ, 34);
+    CHECK(a.value == 110, "angle1 back to the sketch value (%d)", a.value);
+    cv(mb, ACCESSORIE, 1001, CONFIG_WRITE, 8, 8);
+    CHECK(o.address() == 710, "address back to the sketch (%d)", o.address());
+    a = cv(mb, ACCESSORIE, 720, CONFIG_WRITE, 8, 3); CHECK(a.status == CV_INVALID, "CV8 only accepts 8");
+  }
+  {
+    MobaBus mb(600, PROG, LED); mb.begin();
+    MobaBus_Servo s(32, 70, 110, 200, 100); s.setAddress(720); mb.attachModule(&s);
+    MobaBus_Output o(31, false); o.setAddress(710); mb.attachModule(&o);
+    CHECK(o.address() == 710 && cv(mb, ACCESSORIE, 720, CONFIG_READ, 34).value == 110, "reset survives the restart");
+  }
+  // effect modules and a module without EEPROM
+  {
+    MobaBus mb; mb.begin();
+    MobaBus_House h(MobaBus_LightOutput(40)); h.setAddress(900); mb.attachModule(&h);
+    MobaBus_Blink b(MobaBus_LightOutput(34), 1000); b.setAddress(920); mb.attachModule(&b);
+    MobaBus_Flicker f(MobaBus_LightOutput(3)); f.setAddress(910); mb.attachModule(&f);
+    CHECK(cv(mb, ACCESSORIE, 900, CONFIG_READ, 33).value == 12, "house lit min 120 s = 12");
+    CHECK(cv(mb, ACCESSORIE, 900, CONFIG_WRITE, 34, 5).status == CV_INVALID, "lit max below lit min is invalid");
+    CHECK(cv(mb, ACCESSORIE, 920, CONFIG_WRITE, 33, 50).status == CV_OK && b.period == 500, "blink period 500 ms without EEPROM");
+    CHECK(cv(mb, ACCESSORIE, 910, CONFIG_WRITE, 34, 1).status == CV_OK && f.mode == FLICKER_FIRE, "candle becomes fire");
+    // discover: every module answers, also one without address
+    TestModule loose(FEEDBACK, 15); mb.attachModule(&loose);
+    mb.discover();
+    int ann = 0; bool zero = false; MobaBus_Packet p;
+    for(int i = 0; i < 20; i++){ fakeMillis++; if(mb.loop(&p) && p.meta.cmd == ANNOUNCE){ ann++; if(p.meta.address == 0 && p.data[0] == 15) zero = true; } }
+    CHECK(ann == 4 && zero, "4 modules announced, the one without address too (%d)", ann);
+  }
+}
+
 int main(){
   memset(EEPROM.mem, 0xAA, sizeof(EEPROM.mem));
   pinLevel[PROG] = HIGH;
@@ -356,6 +441,7 @@ int main(){
   testReaddress();
   testUart();
   testCan();
+  testConfig();
 
   printf("%s (%d failures)\n", fails ? "FAILED" : "all MobaBus tests passed", fails);
   return fails != 0;

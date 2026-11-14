@@ -99,6 +99,10 @@ bool MobaBus::attachModule(MobaBus_Module *module, uint8_t id){
     module->moduleID = id;
     //before begin(), the module restores its saved state there
     module->setStorage(getEEPROMAddress(id));
+    module->setCVStorage(getCVAddress(id));
+    //CVs written over the bus win over the sketch, applied before begin()
+    //so the module starts with them (a servo does not run to the sketch angle first)
+    module->loadCVs();
     Serial.print(F("Attach "));
     Serial.print(module->moduleName());
     Serial.print(F(" with ID "));
@@ -112,7 +116,11 @@ bool MobaBus::attachModule(MobaBus_Module *module, uint8_t id){
     modules[id] = module;
     Serial.println(F(" OK!"));
 
-    if(module->sketchAddress() != 0){
+    if(module->cvAddress() != 0){
+        //an address written with CV1/CV9 wins until CV8 = 8
+        module->programmAddress(module->cvAddress());
+    }
+    else if(module->sketchAddress() != 0){
         //the sketch wins over the EEPROM
         module->programmAddress(module->sketchAddress());
         if(useEEPROM){
@@ -149,6 +157,10 @@ bool MobaBus::dettachModule(MobaBus_Module *module){
                 for(uint16_t e = a; e < (uint16_t)a + MODULE_MAX_CONFIG_SIZE; e++){
                     EEPROM.update(e, 0);
                 }
+                int16_t c = getCVAddress(i);
+                for(uint16_t e = c; e < (uint16_t)c + MODULE_CV_SIZE; e++){
+                    EEPROM.update(e, 0);
+                }
             }
             modules[i] = NULL;
             moduleCount--;
@@ -171,6 +183,15 @@ bool MobaBus::dettachModule(uint8_t id){
 int16_t MobaBus::getEEPROMAddress(uint8_t moduleId){
     if(!useEEPROM || moduleId >= MAX_MODULES) return -1;
     return eepromStart + 1 + ((moduleId) * MODULE_MAX_CONFIG_SIZE);
+}
+
+int16_t MobaBus::getCVAddress(uint8_t moduleId){
+    if(!useEEPROM || moduleId >= MAX_MODULES) return -1;
+    return eepromStart + 1 + MAX_MODULES * MODULE_MAX_CONFIG_SIZE + moduleId * MODULE_CV_SIZE;
+}
+
+void MobaBus::discover(){
+    sendPkg(ALL, 0, DISCOVER, 0, NULL);
 }
 
 uint8_t MobaBus::sendPkg(MobaBus_Packet *pkg){
@@ -352,10 +373,44 @@ bool MobaBus::receive(MobaBus_Packet *pkg){
 }
 
 void MobaBus::processPkg(MobaBus_Packet *pkg){
+    if(pkg->meta.cmd == DISCOVER){
+        //every module answers, also the ones without address (address 0)
+        for(uint8_t i = 0; i < MAX_MODULES; i++){
+            MobaBus_Module *m = modules[i];
+            if(m == NULL) continue;
+            if(pkg->meta.type != ALL && pkg->meta.type != m->getModuleType()) continue;
+            uint8_t data[4] = {m->getModuleTypeID(), m->usedChannels(), i, MOBABUS_VERSION};
+            sendPkg(m->getModuleType(), m->address(), ANNOUNCE, 4, data);
+        }
+        return;
+    }
+    bool config = pkg->meta.cmd == CONFIG_READ || pkg->meta.cmd == CONFIG_WRITE;
     for(int i = 0; i < MAX_MODULES; i++){
         if(modules[i] != NULL){
             if(modules[i]->initialized() && pkg->meta.type == modules[i]->getModuleType() && pkg->meta.address >= modules[i]->address() && pkg->meta.address < modules[i]->address()+modules[i]->usedChannels()){
-                modules[i]->processPkg(pkg);
+                if(config){
+                    if(pkg->len < 2) continue;
+                    uint16_t cv = ((uint16_t)pkg->data[0] << 8) | pkg->data[1];
+                    uint8_t value = pkg->len > 2 ? pkg->data[2] : 0;
+                    uint8_t status = CV_OK;
+                    if(pkg->meta.cmd == CONFIG_WRITE){
+                        if(pkg->len < 3) continue;
+                        status = modules[i]->writeCV(cv, value);
+                        //CV1/CV8/CV9 read back something else than written (pending low byte, manufacturer)
+                        if(status == CV_OK && cv != 1 && cv != 8 && cv != 9){
+                            status = modules[i]->readCV(cv, value);
+                        }
+                    }
+                    else{
+                        status = modules[i]->readCV(cv, value);
+                    }
+                    //answer with the address of the request, also after the address was changed
+                    uint8_t data[4] = {pkg->data[0], pkg->data[1], value, status};
+                    sendPkg(modules[i]->getModuleType(), pkg->meta.address, CONFIG_INFO, 4, data);
+                }
+                else{
+                    modules[i]->processPkg(pkg);
+                }
             }
         }
     }

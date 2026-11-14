@@ -88,6 +88,11 @@ public:
     void addressed() override;
     void processPkg(MobaBus_Packet *pkg);
     void setTurnout(bool dir, bool power);
+
+    //CV33 autoPowerOff in 10 ms (0 = stays on)
+    uint8_t cvCount() override { return 1; }
+    bool getCV(uint8_t index, uint8_t &value) override;
+    bool setCV(uint8_t index, uint8_t value) override;
 };
 
 #endif

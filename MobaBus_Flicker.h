@@ -62,6 +62,11 @@ public:
 
     void setOn(bool on);
     bool isOn();
+
+    //CV33 brightness, CV34 mode (0 candle, 1 fire)
+    uint8_t cvCount() override { return 2; }
+    bool getCV(uint8_t index, uint8_t &value) override;
+    bool setCV(uint8_t index, uint8_t value) override;
 };
 
 #endif

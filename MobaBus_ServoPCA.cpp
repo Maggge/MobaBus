@@ -136,3 +136,29 @@ void MobaBus_ServoPCA::setTurnout(uint8_t pin, uint8_t dir, bool power){
         active[pin] = false;
     }
 }
+
+bool MobaBus_ServoPCA::getCV(uint8_t index, uint8_t &value){
+    switch(index){
+        case 0: value = angles[0][0]; return true;
+        case 1: value = angles[0][1]; return true;
+        case 2: value = 255 - moveSpeed; return true;
+        case 3: value = autoPowerOff / 10 > 255 ? 255 : autoPowerOff / 10; return true;
+    }
+    return false;
+}
+
+bool MobaBus_ServoPCA::setCV(uint8_t index, uint8_t value){
+    switch(index){
+        case 0:
+        case 1:
+            if(value > 180) return false;
+            for(uint8_t i = 0; i < PCA_SERVOS; i++){
+                angles[i][index] = value;
+                if(((positions >> i) & 1) == index) targetAngle[i] = value;
+            }
+            return true;
+        case 2: moveSpeed = 255 - value; return true;
+        case 3: autoPowerOff = (uint16_t)value * 10; return true;
+    }
+    return false;
+}

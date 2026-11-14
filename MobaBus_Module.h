@@ -39,6 +39,19 @@
 */
 #define MODULE_STATE_MARK 0x5A
 
+/*
+  CV area of a module (MODULE_CV_SIZE bytes, behind the slots of all modules):
+    [0..1]    bit i = module CV 33+i was written and overrides the sketch
+    [2..13]   written values
+    [14..25]  sketch values of these CVs, restored by CV8 = 8
+    [26]      MODULE_CV_ADDRESS_MARK: [27..28] hold an address written with CV1/CV9
+*/
+#define MODULE_CV_SIZE 32
+#define MODULE_MAX_CVS 12
+#define MODULE_CV_ADDRESS_MARK 0xC9
+//first module specific CV, the ones below follow the NMRA meaning where possible
+#define MODULE_FIRST_CV 33
+
 class MobaBus;
 
 class MobaBus_Module{
@@ -52,6 +65,8 @@ private:
   uint16_t _address = 0;
   uint16_t _sketchAddress = 0;
   int16_t _storage = -1;
+  int16_t _cvStorage = -1;
+  int16_t _addressLow = -1;     //CV1 written, applied together with CV9
   bool _intitialized = false;
 public:
 
@@ -97,6 +112,36 @@ public:
    * EEPROM slot of the module, set by MobaBus before begin(), -1 without EEPROM
    */
   void setStorage(int16_t eepromAddress);
+
+  /**
+   * Configuration variables, CV numbers as in the programming tools (CV1 = 1):
+   *   CV1/CV9  address low/high byte, the new address is used after CV9 was written
+   *   CV7      MobaBus version (read only)
+   *   CV8      manufacturer 13 (DIY), write 8 = back to the values of the sketch
+   *   CV30     type id of the module, CV31 number of addresses (read only)
+   *   CV33...  settings of the module (cvCount(), getCV(), setCV())
+   * Written values are stored (MobaBus with EEPROM) and win over the sketch until CV8 = 8.
+   * @return MobaCvStatus
+   */
+  uint8_t readCV(uint16_t cv, uint8_t &value);
+  uint8_t writeCV(uint16_t cv, uint8_t value);
+
+  /**
+   * Module specific CVs, index 0 = CV33. setCV() applies the value at once and returns
+   * false if it is out of range.
+   */
+  virtual uint8_t cvCount() { return 0; }
+  virtual bool getCV(uint8_t index, uint8_t &value) { return false; }
+  virtual bool setCV(uint8_t index, uint8_t value) { return false; }
+
+  /**
+   * CV area of the module, set by MobaBus, -1 without EEPROM
+   */
+  void setCVStorage(int16_t eepromAddress);
+  //apply the stored CVs, called by MobaBus after begin()
+  void loadCVs();
+  //address written with CV1/CV9, 0 = none
+  uint16_t cvAddress();
 
   /**
    * Runtime state that survives a restart (turnout position, light on/off),

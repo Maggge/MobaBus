@@ -113,3 +113,106 @@ uint16_t MobaBus_Module::address(){
 bool MobaBus_Module::initialized(){
     return _intitialized;
 }
+
+//----------------------   configuration variables   ----------------------------
+
+void MobaBus_Module::setCVStorage(int16_t eepromAddress){
+    _cvStorage = eepromAddress;
+}
+
+uint16_t MobaBus_Module::cvAddress(){
+    if(_cvStorage < 0 || EEPROM.read(_cvStorage + 26) != MODULE_CV_ADDRESS_MARK) return 0;
+    uint16_t a;
+    EEPROM.get(_cvStorage + 27, a);
+    return a;
+}
+
+void MobaBus_Module::loadCVs(){
+    if(_cvStorage < 0) return;
+    uint16_t mask;
+    EEPROM.get(_cvStorage, mask);
+    if(mask == 0xFFFF) return;              //erased EEPROM
+    for(uint8_t i = 0; i < cvCount() && i < MODULE_MAX_CVS; i++){
+        if(mask & (1 << i)){
+            setCV(i, EEPROM.read(_cvStorage + 2 + i));
+        }
+    }
+}
+
+uint8_t MobaBus_Module::readCV(uint16_t cv, uint8_t &value){
+    switch(cv){
+        case 1: value = _address & 0xFF; return CV_OK;
+        case 9: value = _address >> 8; return CV_OK;
+        case 7: value = MOBABUS_VERSION; return CV_OK;
+        case 8: value = MOBABUS_MANUFACTURER; return CV_OK;
+        case 30: value = _moduleTypeID; return CV_OK;
+        case 31: value = _channels; return CV_OK;
+    }
+    if(cv >= MODULE_FIRST_CV && cv < MODULE_FIRST_CV + cvCount()){
+        return getCV(cv - MODULE_FIRST_CV, value) ? CV_OK : CV_UNKNOWN;
+    }
+    return CV_UNKNOWN;
+}
+
+uint8_t MobaBus_Module::writeCV(uint16_t cv, uint8_t value){
+    switch(cv){
+        case 1:
+            //applied with CV9, the next command still comes to the old address
+            _addressLow = value;
+            return CV_OK;
+        case 9:{
+            uint16_t a = ((uint16_t)value << 8) | (_addressLow >= 0 ? _addressLow : (_address & 0xFF));
+            _addressLow = -1;
+            if(a == 0 || a > 0x3FFF) return CV_INVALID;
+            programmAddress(a);
+            if(_cvStorage >= 0){
+                EEPROM.update(_cvStorage + 26, MODULE_CV_ADDRESS_MARK);
+                EEPROM.put(_cvStorage + 27, a);
+            }
+            if(_storage >= 0) storeConf(_storage);
+            return CV_OK;
+        }
+        case 8:{
+            if(value != 8) return CV_INVALID;
+            //back to the sketch: restore the remembered sketch values, forget the CV address
+            if(_cvStorage >= 0){
+                uint16_t mask;
+                EEPROM.get(_cvStorage, mask);
+                if(mask != 0xFFFF){
+                    for(uint8_t i = 0; i < cvCount() && i < MODULE_MAX_CVS; i++){
+                        if(mask & (1 << i)) setCV(i, EEPROM.read(_cvStorage + 14 + i));
+                    }
+                }
+                EEPROM.put(_cvStorage, (uint16_t)0);
+                EEPROM.update(_cvStorage + 26, 0);
+            }
+            if(_sketchAddress != 0 && _sketchAddress != _address){
+                programmAddress(_sketchAddress);
+                if(_storage >= 0) storeConf(_storage);
+            }
+            return CV_OK;
+        }
+        case 7:
+        case 30:
+        case 31:
+            return CV_READONLY;
+    }
+    if(cv < MODULE_FIRST_CV || cv >= MODULE_FIRST_CV + cvCount()) return CV_UNKNOWN;
+    uint8_t i = cv - MODULE_FIRST_CV;
+    uint8_t before;
+    if(!getCV(i, before)) return CV_UNKNOWN;
+    if(!setCV(i, value)) return CV_INVALID;
+    if(_cvStorage >= 0 && i < MODULE_MAX_CVS){
+        uint16_t mask;
+        EEPROM.get(_cvStorage, mask);
+        if(mask == 0xFFFF) mask = 0;
+        if(!(mask & (1 << i))){
+            //first change of this CV: remember the sketch value for CV8 = 8
+            EEPROM.update(_cvStorage + 14 + i, before);
+            mask |= (1 << i);
+            EEPROM.put(_cvStorage, mask);
+        }
+        EEPROM.update(_cvStorage + 2 + i, value);
+    }
+    return CV_OK;
+}

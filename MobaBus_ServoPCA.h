@@ -77,6 +77,11 @@ public:
 
     void processPkg(MobaBus_Packet *pkg);
 
+    //for all 16 servos: CV33 angle0, CV34 angle1, CV35 speed, CV36 autoPowerOff in 10 ms
+    uint8_t cvCount() override { return 4; }
+    bool getCV(uint8_t index, uint8_t &value) override;
+    bool setCV(uint8_t index, uint8_t value) override;
+
     void setTurnout(uint8_t pin, uint8_t dir, bool power = true);
 };
 

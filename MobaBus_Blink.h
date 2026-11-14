@@ -60,6 +60,11 @@ public:
 
     void setOn(bool on);
     bool isOn();
+
+    //CV33 period in 10 ms (2..255), CV34 fade in 10 ms
+    uint8_t cvCount() override { return 2; }
+    bool getCV(uint8_t index, uint8_t &value) override;
+    bool setCV(uint8_t index, uint8_t value) override;
 };
 
 #endif

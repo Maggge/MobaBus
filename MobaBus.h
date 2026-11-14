@@ -47,8 +47,9 @@
 #define MOBABUS_QUEUE_SIZE 8
 #endif
 
-//EEPROM storage: 1 marker byte, then MODULE_MAX_CONFIG_SIZE bytes for every module slot
-#define MOBABUS_EEPROM_SIZE (1 + MAX_MODULES * MODULE_MAX_CONFIG_SIZE)
+//EEPROM storage: 1 marker byte, MODULE_MAX_CONFIG_SIZE bytes for every module slot
+//(address, state), then MODULE_CV_SIZE bytes for the CVs of every module
+#define MOBABUS_EEPROM_SIZE (1 + MAX_MODULES * (MODULE_MAX_CONFIG_SIZE + MODULE_CV_SIZE))
 
 class MobaBus{
 private:
@@ -151,6 +152,13 @@ public:
     bool dettachModule(uint8_t id);
 
     int16_t getEEPROMAddress(uint8_t moduleId);
+    int16_t getCVAddress(uint8_t moduleId);
+
+    /**
+     * Ask all modules on all buses (and on this board) for an ANNOUNCE:
+     * type, address, data = type id, channels, module slot, MobaBus version
+     */
+    void discover();
 
     /**
      * Send a packet on all interfaces. Packets that start on this board are also

@@ -199,3 +199,15 @@ void MobaBus_Output_2pin::setTurnout(bool dir, bool power){
         active = false;
     }
 }
+
+bool MobaBus_Output_2pin::getCV(uint8_t index, uint8_t &value){
+    if(index != 0) return false;
+    value = autoPowerOff / 10 > 255 ? 255 : autoPowerOff / 10;
+    return true;
+}
+
+bool MobaBus_Output_2pin::setCV(uint8_t index, uint8_t value){
+    if(index != 0) return false;
+    autoPowerOff = (uint16_t)value * 10;
+    return true;
+}

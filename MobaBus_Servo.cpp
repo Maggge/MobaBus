@@ -109,3 +109,29 @@ void MobaBus_Servo::setTurnout(bool dir, bool power){
         }
     }
 }
+
+bool MobaBus_Servo::getCV(uint8_t index, uint8_t &value){
+    switch(index){
+        case 0: value = angles[0]; return true;
+        case 1: value = angles[1]; return true;
+        case 2: value = 255 - moveSpeed; return true;
+        case 3: value = autoPowerOff / 10 > 255 ? 255 : autoPowerOff / 10; return true;
+    }
+    return false;
+}
+
+bool MobaBus_Servo::setCV(uint8_t index, uint8_t value){
+    switch(index){
+        case 0:
+        case 1:
+            if(value > 180) return false;
+            angles[index] = value;
+            //the servo moves to the new angle at once when it is in this position,
+            //so the turnout can be adjusted while watching it
+            if(dir == index) targetAngle = value;
+            return true;
+        case 2: setSpeed(value); return true;
+        case 3: autoPowerOff = (uint16_t)value * 10; return true;
+    }
+    return false;
+}

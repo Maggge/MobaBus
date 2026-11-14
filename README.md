@@ -53,6 +53,33 @@ a button (to GND) and a status LED. This allows one firmware for many identical 
 A programming pin that is LOW already at the start is ignored until it was released once. Never use pins 8 and 9 with
 the Arduino Motor Shield, these are its brake pins.
 
+## Configuration over the bus (CVs)
+
+Settings can be changed while the layout runs, with "POM accessory" (programming on the main for accessory
+decoders) of a control software or `extras/z21test.py` of MobaStation, eg. `z21test.py 192.168.0.111 cv 1020 33 50`.
+MobaStation forwards it to the module with this address (CONFIG_WRITE/CONFIG_READ on the bus).
+Written values are stored in the EEPROM and win over the sketch until CV8 = 8.
+
+| CV | Meaning |
+|---|---|
+| 1, 9 | address low/high byte, the new address is used after CV9 was written |
+| 7 | MobaBus version (read only) |
+| 8 | manufacturer 13 (DIY), write 8 = back to the values of the sketch |
+| 30, 31 | type id and number of addresses of the module (read only) |
+
+Module CVs (times in 10 ms or 10 s steps):
+
+| Module | CV33 | CV34 | CV35 | CV36 | CV37 | CV38 |
+|---|---|---|---|---|---|---|
+| Servo, ServoPCA | angle 0 | angle 1 | speed | auto off (10 ms) | | |
+| Output_2pin | auto off (10 ms) | | | | | |
+| House | lit min (10 s) | lit max | dark min | dark max | startup | shutdown |
+| Flicker | brightness | 0 candle, 1 fire | | | | |
+| Blink | period (10 ms) | fade (10 ms) | | | | |
+
+A changed servo angle is taken at once when the servo stands in this position, so a turnout can be adjusted while
+watching it. `MobaBus::discover()` asks all modules for an ANNOUNCE (type, address, type id), the base for a module list.
+
 ## Light effects
 
 ```cpp

@@ -52,7 +52,27 @@ enum MobaCmd{
     GET         = 0x01,
     SET         = 0x02,
     INFO        = 0x03,
+    //configuration variables (CVs) of a module, data: CV high, CV low (CV1 = 1), value
+    CONFIG_WRITE = 0x04,
+    CONFIG_READ  = 0x05,
+    //answer: CV high, CV low, value, status (MobaCvStatus), sent with the address of the request
+    CONFIG_INFO  = 0x06,
+    //every module answers with ANNOUNCE: type id, channels, module slot, MobaBus version
+    DISCOVER     = 0x07,
+    ANNOUNCE     = 0x08,
 };
+
+enum MobaCvStatus{
+    CV_OK       = 0,
+    CV_UNKNOWN  = 1,    //the module has no such CV
+    CV_READONLY = 2,
+    CV_INVALID  = 3,    //value out of range
+};
+
+//CV7 of every module, increased when the CVs change
+#define MOBABUS_VERSION 2
+//CV8: NMRA manufacturer id 13 = public domain and do-it-yourself decoders
+#define MOBABUS_MANUFACTURER 13
 
 struct MobaBus_Meta{
     MobaDevType type;

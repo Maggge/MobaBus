@@ -126,3 +126,19 @@ void MobaBus_Flicker::processPkg(MobaBus_Packet *pkg){
         report();
     }
 }
+
+bool MobaBus_Flicker::getCV(uint8_t index, uint8_t &value){
+    if(index == 0){ value = brightness; return true; }
+    if(index == 1){ value = mode; return true; }
+    return false;
+}
+
+bool MobaBus_Flicker::setCV(uint8_t index, uint8_t value){
+    if(index == 0){ brightness = value; return true; }
+    if(index == 1){
+        if(value > FLICKER_FIRE) return false;
+        mode = value;
+        return true;
+    }
+    return false;
+}
