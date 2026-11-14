@@ -40,24 +40,34 @@
 #define MAX_MODULES 10
 
 
+//EEPROM storage: 1 marker byte, then MODULE_MAX_CONFIG_SIZE bytes for every module slot
+#define MOBABUS_EEPROM_SIZE (1 + MAX_MODULES * MODULE_MAX_CONFIG_SIZE)
+
 class MobaBus{
 private:
-    MobaBus_Interface *bus[MAX_BUS_INTERFACES];
-    bool routing;
+    MobaBus_Interface *bus[MAX_BUS_INTERFACES] = {NULL};
+    bool routing = true;
 
-    MobaBus_Module *modules[MAX_MODULES];
+    MobaBus_Module *modules[MAX_MODULES] = {NULL};
 
 
     bool useEEPROM = false;
     uint16_t eepromStart = 0;
 
-    uint8_t progPin;
-    uint8_t led;
+    uint8_t progPin = 0;
+    uint8_t led = 0;
 
     //Return the milliseconds off pressing
     uint32_t lastChange = 0;
     bool pressed = false;
+    //the button only counts after it was seen released once, a pin that is LOW
+    //from the start (no button, wrong pin, motor shield brake pin) never resets
+    bool progArmed = false;
     uint32_t progButton();
+
+    //the status LED is switched off by loop(), begin() does not wait for it
+    uint32_t ledOnSince = 0;
+    bool ledStartup = false;
 
     bool loadConfig();
     bool saveConfig();
@@ -70,9 +80,11 @@ public:
 
     /**
      * Instantiate MobaBus with EEPROM storage (Modules stores settings and addresses);
-     * @param EEPROMstart first address of storage
-     * @param progPin for programming the modules
+     * @param EEPROMstart first address of storage, MobaBus uses MOBABUS_EEPROM_SIZE bytes from here
+     * @param progPin for programming the modules, button to GND. Hold 5s: programming mode,
+     *                10s: the MobaBus storage is erased and the board reboots
      * @param statusLed 
+     * Attention: 8 and 9 are the brake pins of the Arduino Motor Shield
      */
     MobaBus(uint16_t EEPROMstart, uint8_t progPin = 8, uint8_t statusLed = 9);
 
@@ -126,6 +138,10 @@ public:
 
     bool addressModule(uint8_t id);
 
+    /**
+     * Erase the MobaBus storage (EEPROMstart .. EEPROMstart + MOBABUS_EEPROM_SIZE - 1)
+     * and reboot. The rest of the EEPROM is not touched.
+     */
     void reset();
 };
 #endif

@@ -120,9 +120,12 @@ bool MobaBus::attachModule(MobaBus_Module *module, uint8_t id){
 bool MobaBus::dettachModule(MobaBus_Module *module){
     for(uint8_t i = 0; i < MAX_MODULES; i++){
         if(modules[i] == module){
-            uint16_t a = getEEPROMAddress(i);
-            for(int i = a; i < a+MODULE_MAX_CONFIG_SIZE; i++){
-                EEPROM.update(i, 0);
+            //without EEPROM getEEPROMAddress() is -1, as uint16_t that wrote to the end of the EEPROM
+            int16_t a = getEEPROMAddress(i);
+            if(a >= 0){
+                for(uint16_t e = a; e < (uint16_t)a + MODULE_MAX_CONFIG_SIZE; e++){
+                    EEPROM.update(e, 0);
+                }
             }
             modules[i] = NULL;
             return true;
@@ -153,23 +156,31 @@ uint8_t MobaBus::sendPkg(MobaDevType type, uint16_t addr, MobaCmd cmd, uint8_t l
 
 uint8_t MobaBus::sendPkg(MobaDevType type, uint16_t addr, uint8_t port, MobaCmd cmd, uint8_t len, uint8_t *data, char skip){
     if(addr > 0x3FFF || port > 0x7F) return 255;
+    //number of interfaces the packet could not be sent on, 0 = ok
+    //(err *= ... started with 0 and always returned 0)
     uint8_t err = 0;
     for (int i = 0; i < MAX_BUS_INTERFACES; i++){
         if(bus[i] != NULL && i != skip){
-            err *= bus[i]->Send(type, addr, port, cmd, len, data) ? 0 : 1;
+            if(!bus[i]->Send(type, addr, port, cmd, len, data)) err++;
         }
     }
     return err;
 }
 
-void MobaBus::begin(bool routing=true, void (*firstboot)()=NULL){
+void MobaBus::begin(bool routing, void (*firstboot)()){
     this->routing = routing;
     if(useEEPROM){
         pinMode(progPin, INPUT_PULLUP);
         pinMode(led, OUTPUT);
+        //the LED shows the start for a second, loop() switches it off
         digitalWrite(led, HIGH);
-        delay(1000);
-        digitalWrite(led,LOW);
+        ledOnSince = millis();
+        ledStartup = true;
+        if(digitalRead(progPin) == LOW){
+            Serial.print(F("MobaBus: programming pin "));
+            Serial.print(progPin);
+            Serial.println(F(" is LOW at start, ignored until it is released"));
+        }
         if(EEPROM.read(eepromStart) != 21){
             if(firstboot != NULL){
                 firstboot();
@@ -190,8 +201,14 @@ void MobaBus::loop(){
 }
 
 bool MobaBus::loop(MobaBus_Packet *pkg){
-    if(progButton() >= 10000){
-        reset();
+    if(useEEPROM){
+        if(ledStartup && millis() - ledOnSince >= 1000){
+            ledStartup = false;
+            digitalWrite(led, LOW);
+        }
+        if(progButton() >= 10000){
+            reset();
+        }
     }
     for(int i = 0; i < MAX_MODULES; i++){
         if(modules[i] != NULL && modules[i]->initialized()){
@@ -203,6 +220,15 @@ bool MobaBus::loop(MobaBus_Packet *pkg){
 }
 
 uint32_t MobaBus::progButton(){
+    if(!useEEPROM) return 0;    //progPin is not configured without EEPROM
+    if(!progArmed){
+        //a pin that is LOW from the start is no pressed button
+        if(digitalRead(progPin) == HIGH){
+            progArmed = true;
+            lastChange = millis();
+        }
+        return 0;
+    }
     if(millis() - lastChange < 50){
         if(pressed){
             return millis() - lastChange;
@@ -316,7 +342,11 @@ void MobaBus::reset(){
         delay(200);
     }
     if(useEEPROM){
-        for(int i = 0; i < EEPROM.length(); i++){
+        //only the MobaBus storage, the EEPROM is shared with the sketch
+        //(eg. MobaStation keeps its configuration there)
+        uint16_t end = eepromStart + MOBABUS_EEPROM_SIZE;
+        if(end > EEPROM.length()) end = EEPROM.length();
+        for(uint16_t i = eepromStart; i < end; i++){
             EEPROM.update(i, 0);
         }
     }
