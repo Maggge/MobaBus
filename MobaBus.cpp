@@ -105,8 +105,10 @@ bool MobaBus::attachModule(MobaBus_Module *module, uint8_t id){
             Serial.print("....");
             Serial.println(module->loadConf(getEEPROMAddress(id)));
             if(module->address() == 0){
-                addressModule(id);
-                module->storeConf(getEEPROMAddress(id));
+                //addressed in loop(), the other modules keep working meanwhile
+                if(!addressModule(id)){
+                    Serial.println(F("No address yet, addressed after the current module"));
+                }
             }
         } 
     }
@@ -201,12 +203,14 @@ void MobaBus::loop(){
 }
 
 bool MobaBus::loop(MobaBus_Packet *pkg){
+    uint32_t pressedFor = 0;
     if(useEEPROM){
         if(ledStartup && millis() - ledOnSince >= 1000){
             ledStartup = false;
             digitalWrite(led, LOW);
         }
-        if(progButton() >= 10000){
+        pressedFor = progButton();
+        if(pressedFor >= 10000){
             reset();
         }
     }
@@ -216,7 +220,11 @@ bool MobaBus::loop(MobaBus_Packet *pkg){
         }
     }
 
-    return receive(pkg);
+    bool received = receive(pkg);
+    if(addressingId >= 0){
+        addressingLoop(pkg, received, pressedFor);
+    }
+    return received;
 }
 
 uint32_t MobaBus::progButton(){
@@ -282,53 +290,73 @@ void MobaBus::processPkg(MobaBus_Packet *pkg){
 }
 
 bool MobaBus::addressModule(uint8_t id){
-    Serial.println("Start Addressing...");
-    bool progMode = false;
-    bool ledState = false;
-    uint32_t lastBlink = 0;
-    uint32_t progStart = 0;
-    uint16_t d;
-    MobaBus_Packet pkg;
-    switch (modules[id]->getModuleType())
-    {
-    case FEEDBACK:
-        d = 1000;
-        break;
-    case ACCESSORIE:
-        d = 500;
-        break;
-    default:
-        d = 2000;
-        break;
-    } 
-    while (true){
-        uint32_t actualTime = millis();
-        if((lastBlink + (progMode ? 200 : d)) <= actualTime){
-            digitalWrite(led, !ledState);
-            ledState = !ledState;
-            lastBlink = actualTime;
-        }
+    if(!useEEPROM || id >= MAX_MODULES || modules[id] == NULL) return false;
+    if(addressingId == (int8_t)id) return true;
+    if(addressingId >= 0) return false;     //startNextAddressing() picks it up later
+    addressingId = id;
+    progMode = false;
+    ledStartup = false;     //the addressing blinks the LED now
+    lastBlink = millis();
+    Serial.print(F("Start Addressing of module "));
+    Serial.println(id);
+    return true;
+}
 
-        if(!progMode && progButton() >= 5000 ){
-            progMode = true;
-            progStart = actualTime;
-            Serial.println("Wait for Address");
-        }
-        else if(progButton() >= 10000){
-            reset();
-        }
+bool MobaBus::addressing(){
+    return addressingId >= 0;
+}
 
-        if(progMode && progStart + 30000 <= actualTime){
-            progMode= false;
-            Serial.println("Exit progmode");
+void MobaBus::startNextAddressing(){
+    for(uint8_t i = 0; i < MAX_MODULES; i++){
+        if(modules[i] != NULL && !modules[i]->initialized()){
+            addressModule(i);
+            return;
         }
+    }
+}
 
-        if(receive(&pkg) && progMode){
-            if(pkg.meta.type == modules[id]->getModuleType() && pkg.meta.cmd == SET){
-                modules[id]->programmAddress(pkg.meta.address);
-                digitalWrite(led, LOW);
-                return true;
-            }
+void MobaBus::addressingLoop(MobaBus_Packet *pkg, bool received, uint32_t pressedFor){
+    MobaBus_Module *module = modules[addressingId];
+    if(module == NULL || module->initialized()){
+        //detached or addressed in another way in the meantime
+        addressingId = -1;
+        startNextAddressing();
+        return;
+    }
+
+    uint32_t now = millis();
+    uint16_t interval;
+    switch (module->getModuleType()){
+        case FEEDBACK:      interval = 1000; break;
+        case ACCESSORIE:    interval = 500; break;
+        default:            interval = 2000; break;
+    }
+    if(progMode) interval = 200;
+    if(now - lastBlink >= interval){
+        ledState = !ledState;
+        digitalWrite(led, ledState);
+        lastBlink = now;
+    }
+
+    if(!progMode && pressedFor >= 5000){
+        //holding on to 10s erases the storage, loop() takes care of that
+        progMode = true;
+        progStart = now;
+        Serial.println(F("Wait for Address"));
+    }
+    if(progMode && now - progStart >= 30000){
+        progMode = false;
+        Serial.println(F("Exit progmode"));
+    }
+
+    if(progMode && received && pkg->meta.type == module->getModuleType() && pkg->meta.cmd == SET){
+        if(module->programmAddress(pkg->meta.address) > 0){
+            module->storeConf(getEEPROMAddress(addressingId));
+            progMode = false;
+            ledState = false;
+            digitalWrite(led, LOW);
+            addressingId = -1;
+            startNextAddressing();
         }
     }
 }

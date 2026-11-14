@@ -69,6 +69,15 @@ private:
     uint32_t ledOnSince = 0;
     bool ledStartup = false;
 
+    //non blocking addressing, one module without address at a time
+    int8_t addressingId = -1;
+    bool progMode = false;
+    uint32_t progStart = 0;
+    uint32_t lastBlink = 0;
+    bool ledState = false;
+    void addressingLoop(MobaBus_Packet *pkg, bool received, uint32_t pressedFor);
+    void startNextAddressing();
+
     bool loadConfig();
     bool saveConfig();
     
@@ -136,7 +145,17 @@ public:
 
     bool receive(MobaBus_Packet *pkg);
 
+    /**
+     * Start addressing a module, never blocks: the status LED blinks (feedback 1s,
+     * accessory 0.5s, others 2s), hold the button 5s for the programming mode (fast
+     * blinking, 30s), the next SET packet of the module type sets the address and it
+     * is stored. Modules without address are addressed one after another by loop().
+     * @return true if this module is (now) the one being addressed
+     */
     bool addressModule(uint8_t id);
+
+    //true while a module waits for its address
+    bool addressing();
 
     /**
      * Erase the MobaBus storage (EEPROMstart .. EEPROMstart + MOBABUS_EEPROM_SIZE - 1)

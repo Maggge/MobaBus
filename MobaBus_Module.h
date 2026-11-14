@@ -33,19 +33,21 @@ class MobaBus;
 
 class MobaBus_Module{
 private:
+  //initialized here: modules created with new or as local objects had random values,
+  //a random _address made MobaBus think the module was already addressed
   String _moduleName;
-  uint8_t _moduleTypeID;
-  uint8_t _channels;
-  MobaDevType _type;
-  uint16_t _address;
+  uint8_t _moduleTypeID = 0;
+  uint8_t _channels = 0;
+  MobaDevType _type = ALL;
+  uint16_t _address = 0;
   bool _intitialized = false;
 public:
 
-  uint8_t moduleID;
+  uint8_t moduleID = 0;
 
-  MobaBus *controller;
+  MobaBus *controller = NULL;
 
-  bool useConfigStorage;
+  bool useConfigStorage = false;
 
   /**
    * @return channels used
