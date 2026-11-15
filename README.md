@@ -190,7 +190,7 @@ An Arduino pin drives at most 20 mA, use a transistor or a ULN2803 for more LEDs
 ## Modules on the command station
 
 Packets that are sent on a board also reach the modules of this board, and their answers come back with `loop()`.
-So MobaStation can drive modules on its own pins without CAN bus, see `examples/MobaStationEffects` of MobaStation.
+So MobaStation can drive modules on its own pins without CAN bus: create them in the sketch of the station after `mobaBus.begin()`.
 On the Arduino Mega the pins 11-13 belong to the DCC signal, PWM effects work on 2, 5, 6, 7, 44, 45 and 46.
 Three effect modules make the loop of the station about 10 % slower.
 
