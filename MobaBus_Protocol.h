@@ -57,9 +57,39 @@ enum MobaCmd{
     CONFIG_READ  = 0x05,
     //answer: CV high, CV low, value, status (MobaCvStatus), sent with the address of the request
     CONFIG_INFO  = 0x06,
-    //every module answers with ANNOUNCE: type id, channels, module slot, MobaBus version
+    //every module answers with ANNOUNCE: type id, channels, module slot, MobaBus version,
+    //board id high, board id low, flags (MOBABUS_ANNOUNCE_*)
     DISCOVER     = 0x07,
     ANNOUNCE     = 0x08,
+    //configuration of a board (MobaBus_Universal), the board is chosen with its board id:
+    //BOARD_ANNOUNCE answer to DISCOVER: board id hi, lo, version, slots built, slots configured,
+    //slots, pool free %, flags (MOBABUS_BOARD_*)
+    BOARD_ANNOUNCE = 0x09,
+    //BOARD_READ   board id hi, lo, register hi, lo, count (1..3)
+    BOARD_READ   = 0x0A,
+    //BOARD_WRITE  board id hi, lo, register hi, lo, values (1..4)
+    BOARD_WRITE  = 0x0B,
+    //BOARD_INFO   board id hi, lo, register hi, lo, status (MobaBoardStatus), values (up to 3)
+    BOARD_INFO   = 0x0C,
+};
+
+//flags of ANNOUNCE
+#define MOBABUS_ANNOUNCE_SKETCH_ADDRESS 0x01    //the address comes from the sketch
+#define MOBABUS_ANNOUNCE_CONFIGURABLE   0x02    //module of a MobaBus_Universal board
+#define MOBABUS_ANNOUNCE_NEW_ID         0x04    //the board id was used twice, the board took a new one
+//flags of BOARD_ANNOUNCE (last byte)
+#define MOBABUS_BOARD_NEW_ID            0x01
+
+enum MobaBoardStatus{
+    BOARD_OK          = 0,
+    BOARD_UNKNOWN     = 1,  //no such register
+    BOARD_READONLY    = 2,
+    BOARD_INVALID     = 3,  //value out of range
+    BOARD_POOL_FULL   = 4,  //the modules do not fit into the RAM of the board
+    BOARD_IO_TWICE    = 5,  //an IO is used twice
+    BOARD_IO_UNSUITED = 6,  //the IO cannot do this (eg. no PWM for a candle)
+    BOARD_IO_COUNT    = 7,  //too few or too many IOs for the function
+    BOARD_TIMER       = 8,  //servo on a pin: no PWM on pins 9 and 10 (timer 1)
 };
 
 enum MobaCvStatus{

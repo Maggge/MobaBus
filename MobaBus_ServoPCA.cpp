@@ -29,7 +29,7 @@ MobaBus_ServoPCA::MobaBus_ServoPCA(uint8_t angle0, uint8_t angle1, uint8_t speed
 
 MobaBus_ServoPCA::MobaBus_ServoPCA(uint16_t addr, uint8_t angle0, uint8_t angle1, uint8_t speed, uint16_t autoPowerOff)
     : servoBoard(addr) {
-    init("MobaBus_ServoPCA", ACCESSORIE, 4, PCA_SERVOS);
+    init(F("MobaBus_ServoPCA"), ACCESSORIE, 4, PCA_SERVOS);
     this->autoPowerOff = autoPowerOff;
     for(uint8_t i = 0; i < PCA_SERVOS; i++){
         angles[i][0] = angle0;

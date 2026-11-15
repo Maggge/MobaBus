@@ -21,17 +21,87 @@
 
 
 #include "MobaBus.h"
+#include "MobaBus_LightOutput.h"
+
+#ifdef __AVR__
+extern char __heap_start;   //end of the variables, the RAM above is never written before the stack grows there
+#endif
 
 MobaBus::MobaBus(){
     useEEPROM = false;
 }
 
     
+MobaBus::MobaBus(uint16_t EEPROMstart){
+    useEEPROM = true;
+    eepromStart = EEPROMstart;
+    progPin = MOBABUS_NO_PIN;
+    led = MOBABUS_NO_PIN;
+}
+
 MobaBus::MobaBus(uint16_t EEPROMstart, uint8_t progPin, uint8_t statusLed){
     useEEPROM = true;
     eepromStart = EEPROMstart;
     this->progPin = progPin;
     led = statusLed;
+    button = &MobaBus::buttonTask;
+}
+
+#define MOBABUS_BTN_BEGIN   0
+#define MOBABUS_BTN_LOOP    1
+#define MOBABUS_BTN_ADDRESS 2
+#define MOBABUS_BTN_END     3
+
+bool MobaBus::buttonTask(MobaBus *bus, uint8_t op, uint8_t id, MobaBus_Packet *pkg, bool received){
+    switch(op){
+        case MOBABUS_BTN_BEGIN: bus->buttonBegin(); return true;
+        case MOBABUS_BTN_LOOP: bus->buttonLoop(pkg, received); return true;
+        case MOBABUS_BTN_ADDRESS: return bus->addressModule(id);
+        case MOBABUS_BTN_END: bus->endAddressing(); return true;
+    }
+    return false;
+}
+
+void MobaBus::buttonBegin(){
+    if(progPin != MOBABUS_NO_PIN){
+        pinMode(progPin, INPUT_PULLUP);
+        progInput.attach(progPin);
+        if(digitalRead(progPin) == LOW){
+            Serial.print(F("MobaBus: programming pin "));
+            Serial.print(progPin);
+            Serial.println(F(" is LOW at start, ignored until it is released"));
+        }
+    }
+    if(led != MOBABUS_NO_PIN){
+        pinMode(led, OUTPUT);
+        //the LED shows the start for a second, loop() switches it off
+        digitalWrite(led, HIGH);
+        ledState = true;
+        ledOnSince = millis();
+        ledStartup = true;
+    }
+}
+
+void MobaBus::buttonLoop(MobaBus_Packet *pkg, bool received){
+    if(ledStartup && millis() - ledOnSince >= 1000){
+        ledStartup = false;
+        setLed(false);
+    }
+    uint32_t pressedFor = progButton();
+    if(pressedFor >= 10000){
+        reset();
+    }
+    if(!pressed){
+        readdressTriggered = false;
+    }
+    else if(pressedFor >= 5000 && addressingId < 0 && !readdressTriggered){
+        //normal operation: offer the modules for a new address
+        readdressTriggered = true;
+        offerModule(0);
+    }
+    if(addressingId >= 0){
+        addressingLoop(pkg, received, pressedFor);
+    }
 }
 
 uint8_t MobaBus::attachInterface(MobaBus_Interface *interface){
@@ -134,7 +204,8 @@ bool MobaBus::attachModule(MobaBus_Module *module, uint8_t id){
         Serial.println(module->loadConf(getEEPROMAddress(id)));
         if(!module->initialized()){
             //addressed in loop(), the other modules keep working meanwhile
-            if(!addressModule(id)){
+            if(button == NULL) Serial.println(F("No address yet"));
+            else if(!button(this, MOBABUS_BTN_ADDRESS, id, NULL, false)){
                 Serial.println(F("No address yet, addressed after the current module"));
             }
         }
@@ -164,7 +235,7 @@ bool MobaBus::dettachModule(MobaBus_Module *module){
             }
             modules[i] = NULL;
             moduleCount--;
-            if(addressingId == (int8_t)i) endAddressing();
+            if(addressingId == (int8_t)i && button != NULL) button(this, MOBABUS_BTN_END, i, NULL, false);
             return true;
         }
     }
@@ -175,7 +246,7 @@ bool MobaBus::dettachModule(uint8_t id){
     if(id >= MAX_MODULES) return false;
     if(modules[id] != NULL) moduleCount--;
     modules[id] = NULL;
-    if(addressingId == (int8_t)id) endAddressing();
+    if(addressingId == (int8_t)id && button != NULL) button(this, MOBABUS_BTN_END, id, NULL, false);
     return true;
 }
 
@@ -192,6 +263,123 @@ int16_t MobaBus::getCVAddress(uint8_t moduleId){
 
 void MobaBus::discover(){
     sendPkg(ALL, 0, DISCOVER, 0, NULL);
+}
+
+void MobaBus::announce(uint8_t id){
+    if(id >= MAX_MODULES || modules[id] == NULL) return;
+    MobaBus_Module *m = modules[id];
+    uint8_t flags = 0;
+    if(m->sketchAddress() != 0 && !(configurable & (1 << id))) flags |= MOBABUS_ANNOUNCE_SKETCH_ADDRESS;
+    if(configurable & (1 << id)) flags |= MOBABUS_ANNOUNCE_CONFIGURABLE;
+    if(idChanged) flags |= MOBABUS_ANNOUNCE_NEW_ID;
+    uint8_t data[7] = {m->getModuleTypeID(), m->usedChannels(), id, MOBABUS_VERSION,
+                       (uint8_t)(boardID >> 8), (uint8_t)boardID, flags};
+    sendPkg(m->getModuleType(), m->address(), ANNOUNCE, 7, data);
+}
+
+void MobaBus::loadBoardID(){
+    int16_t a = eepromStart + MOBABUS_EEPROM_SIZE - 2;
+    if(useEEPROM) EEPROM.get(a, boardID);
+    if(boardID != 0 && boardID != 0xFFFF) return;
+    boardID = makeBoardID(0);
+    if(useEEPROM) EEPROM.put(a, boardID);
+}
+
+uint16_t MobaBus::makeBoardID(uint16_t old){
+    //boards with the same sketch start the same way: micros() is nearly equal and wired
+    //analog inputs read constant values, so random() alone made the same id on two boards
+    uint32_t h = micros() ^ ((uint32_t)old << 16);
+#ifdef __AVR__
+    //the RAM content after power on is different on every chip
+    char top;
+    for(uint8_t *p = (uint8_t *)&__heap_start; p < (uint8_t *)&__heap_start + 256 && p < (uint8_t *)&top - 64; p++){
+        h = h * 33 ^ *p;
+    }
+#endif
+    for(uint8_t i = 0; i < 8; i++){
+        h = h * 33 ^ analogRead(A0 + i) ^ micros();
+    }
+    uint16_t id;
+    do{
+        id = h ^ (h >> 16);
+        h = h * 1103515245UL + 12345;
+    }while(id == 0 || id == 0xFFFF || id == old);
+    return id;
+}
+
+void MobaBus::checkBoardID(MobaBus_Packet *pkg){
+    uint16_t other;
+    if((pkg->meta.cmd == BOARD_ANNOUNCE || pkg->meta.cmd == BOARD_INFO) && pkg->len >= 2){
+        other = ((uint16_t)pkg->data[0] << 8) | pkg->data[1];
+    }
+    else if(pkg->meta.cmd == ANNOUNCE && pkg->len >= 7){
+        other = ((uint16_t)pkg->data[4] << 8) | pkg->data[5];
+    }
+    else return;
+    if(other != boardID) return;
+    boardID = makeBoardID(boardID);
+    if(useEEPROM) EEPROM.put(eepromStart + MOBABUS_EEPROM_SIZE - 2, boardID);
+    idChanged = true;
+    Serial.print(F("Board id used twice, new id "));
+    Serial.println(boardID);
+    //the board and its modules announce themselves again with the new id
+    startDiscoverAnswer(ALL);
+}
+
+bool MobaBus::boardIDChanged(){
+    return idChanged;
+}
+
+void MobaBus::startDiscoverAnswer(MobaDevType type){
+    if(discoverPending && discoverType != type) type = ALL;
+    discoverPending = true;
+    discoverType = type;
+    discoverStart = millis();
+    //random() starts the same on every board, the time since the start does not
+    discoverDelay = (uint8_t)((micros() >> 2) ^ boardID ^ (boardID >> 8)) % 51;
+}
+
+void MobaBus::answerDiscover(MobaDevType type){
+    //a universal board also answers when no module is configured yet
+    if(board != NULL && type == ALL) board->announceBoard();
+    //every module answers, also the ones without address (address 0)
+    for(uint8_t i = 0; i < MAX_MODULES; i++){
+        MobaBus_Module *m = modules[i];
+        if(m == NULL) continue;
+        if(type != ALL && type != m->getModuleType()) continue;
+        announce(i);
+    }
+    idChanged = false;
+}
+
+uint16_t MobaBus::getBoardID(){
+    return boardID;
+}
+
+void MobaBus::attachBoard(MobaBus_Board *board){
+    this->board = board;
+}
+
+void MobaBus::setConfigurable(uint8_t id, bool on){
+    if(id >= MAX_MODULES) return;
+    if(on) configurable |= (1 << id);
+    else configurable &= ~(1 << id);
+}
+
+uint8_t MobaBus::usedSlots(){
+    return moduleCount;
+}
+
+MobaBus_Module *MobaBus::module(uint8_t id){
+    return id < MAX_MODULES ? modules[id] : NULL;
+}
+
+bool MobaBus::hasEEPROM(){
+    return useEEPROM;
+}
+
+uint16_t MobaBus::getEEPROMStart(){
+    return eepromStart;
 }
 
 uint8_t MobaBus::sendPkg(MobaBus_Packet *pkg){
@@ -250,24 +438,9 @@ void MobaBus::pollInterfaces(){
 
 void MobaBus::begin(bool routing, void (*firstboot)()){
     this->routing = routing;
+    loadBoardID();
     if(useEEPROM){
-        if(progPin != MOBABUS_NO_PIN){
-            pinMode(progPin, INPUT_PULLUP);
-            progInput.attach(progPin);
-            if(digitalRead(progPin) == LOW){
-                Serial.print(F("MobaBus: programming pin "));
-                Serial.print(progPin);
-                Serial.println(F(" is LOW at start, ignored until it is released"));
-            }
-        }
-        if(led != MOBABUS_NO_PIN){
-            pinMode(led, OUTPUT);
-            //the LED shows the start for a second, loop() switches it off
-            digitalWrite(led, HIGH);
-            ledState = true;
-            ledOnSince = millis();
-            ledStartup = true;
-        }
+        if(button != NULL) button(this, MOBABUS_BTN_BEGIN, 0, NULL, false);
         if(EEPROM.read(eepromStart) != 21){
             if(firstboot != NULL){
                 firstboot();
@@ -288,24 +461,9 @@ void MobaBus::loop(){
 }
 
 bool MobaBus::loop(MobaBus_Packet *pkg){
-    uint32_t pressedFor = 0;
-    if(useEEPROM){
-        if(ledStartup && millis() - ledOnSince >= 1000){
-            ledStartup = false;
-            setLed(false);
-        }
-        pressedFor = progButton();
-        if(pressedFor >= 10000){
-            reset();
-        }
-        if(!pressed){
-            readdressTriggered = false;
-        }
-        else if(pressedFor >= 5000 && addressingId < 0 && !readdressTriggered){
-            //normal operation: offer the modules for a new address
-            readdressTriggered = true;
-            offerModule(0);
-        }
+    if(discoverPending && millis() - discoverStart >= discoverDelay){
+        discoverPending = false;
+        answerDiscover(discoverType);
     }
     for(int i = 0; i < MAX_MODULES; i++){
         if(modules[i] != NULL && modules[i]->initialized()){
@@ -314,9 +472,7 @@ bool MobaBus::loop(MobaBus_Packet *pkg){
     }
 
     bool received = receive(pkg);
-    if(addressingId >= 0){
-        addressingLoop(pkg, received, pressedFor);
-    }
+    if(button != NULL) button(this, MOBABUS_BTN_LOOP, 0, pkg, received);
     return received;
 }
 
@@ -373,19 +529,19 @@ bool MobaBus::receive(MobaBus_Packet *pkg){
     if(routing && pkg->busId != MOBABUS_LOCAL){
         sendPkg(pkg);   //skips the bus it came from
     }
+    if(pkg->busId != MOBABUS_LOCAL) checkBoardID(pkg);
     processPkg(pkg);
     return true;
 }
 
 void MobaBus::processPkg(MobaBus_Packet *pkg){
     if(pkg->meta.cmd == DISCOVER){
-        //every module answers, also the ones without address (address 0)
-        for(uint8_t i = 0; i < MAX_MODULES; i++){
-            MobaBus_Module *m = modules[i];
-            if(m == NULL) continue;
-            if(pkg->meta.type != ALL && pkg->meta.type != m->getModuleType()) continue;
-            uint8_t data[4] = {m->getModuleTypeID(), m->usedChannels(), i, MOBABUS_VERSION};
-            sendPkg(m->getModuleType(), m->address(), ANNOUNCE, 4, data);
+        startDiscoverAnswer(pkg->meta.type);
+        return;
+    }
+    if(pkg->meta.cmd == BOARD_READ || pkg->meta.cmd == BOARD_WRITE){
+        if(board != NULL && pkg->len >= 4 && (((uint16_t)pkg->data[0] << 8) | pkg->data[1]) == boardID){
+            board->boardPkg(pkg);
         }
         return;
     }

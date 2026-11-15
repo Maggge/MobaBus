@@ -24,6 +24,7 @@
 
 #include "MobaBus_Module.h"
 #include "MobaBus.h"
+#include "MobaBus_LightOutput.h"
 
 /**
  * 8 inputs = one feedback module (R-Bus), the state of all 8 is sent as one byte
@@ -40,7 +41,8 @@ private:
 public:
     /**
      * Constructor
-     * @param pinX number, 0 if not used!
+     * @param pinX number, 0 or MOBABUS_NO_PIN if not used. A6/A7 of the Nano work too
+     * (analog inputs only, they have no pull-up: use an external resistor)
      * @param pullup if true pinMode is INPUT_PULLUP else INPUT
      */
     MobaBus_Sensor(uint8_t pin1, uint8_t pin2, uint8_t pin3, uint8_t pin4, uint8_t pin5, uint8_t pin6, uint8_t pin7, uint8_t pin8, bool pullup);
@@ -64,13 +66,16 @@ public:
  */
 class MobaBus_Output : public MobaBus_Module{
 private:
-    uint8_t pin;
+    MobaBus_LightOutput out;
     bool inverted;
     bool state = false;
     bool started = false;
     void write();
 public:
     MobaBus_Output(uint8_t pin, bool inverted);
+    //on a channel of a PCA9685 board (fully on/off) or a pin
+    MobaBus_Output(MobaBus_LightOutput out, bool inverted = false);
+    void end() override;
 
     bool begin();
     void loop();

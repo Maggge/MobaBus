@@ -30,8 +30,9 @@
 #include <MobaBus_Flicker.h>
 #include <MobaBus_Standard_IO.h>
 
-//EEPROM from address 0, no programming button and no status LED
-MobaBus mobaBus(0, MOBABUS_NO_PIN, MOBABUS_NO_PIN);
+//EEPROM from address 0, no programming button and no status LED (the addressing code with
+//the button is not linked)
+MobaBus mobaBus(0);
 
 MobaBus_CAN can(10, CAN_125KBPS, MCP_8MHZ, 2);
 

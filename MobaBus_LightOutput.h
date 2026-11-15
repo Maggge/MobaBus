@@ -34,6 +34,8 @@ public:
     virtual void begin() = 0;
     //value 0..4095
     virtual void setChannel(uint8_t channel, uint16_t value, bool inverted) = 0;
+    //servo pulse in microseconds, 0 = no signal (drivers that can drive servos)
+    virtual void setPulseUs(uint8_t channel, uint16_t us) {}
 };
 
 /**

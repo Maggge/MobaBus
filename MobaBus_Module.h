@@ -61,7 +61,7 @@ class MobaBus_Module{
 private:
   //initialized here: modules created with new or as local objects had random values,
   //a random _address made MobaBus think the module was already addressed
-  String _moduleName;
+  const __FlashStringHelper *_moduleName = NULL;
   uint8_t _moduleTypeID = 0;
   uint8_t _channels = 0;
   MobaDevType _type = ALL;
@@ -92,7 +92,13 @@ public:
    */
   virtual void addressed() {}
 
-  void init(String name, MobaDevType type, uint8_t typeID, uint8_t usedChannels);
+  /**
+   * Called by the module (constructor or begin()), name with F("..."): the name stays in the flash
+   */
+  void init(const __FlashStringHelper *name, MobaDevType type, uint8_t typeID, uint8_t usedChannels);
+  //release the hardware before the module is dropped (MobaBus_Universal builds the modules
+  //again after a new configuration): eg. a servo stops its signal
+  virtual void end() {}
 
   /**
    * Address of the module, set in the sketch before attachModule().
@@ -168,7 +174,7 @@ public:
       */
   uint8_t programmAddress(uint16_t address);
 
-  String moduleName();
+  const __FlashStringHelper *moduleName();
   uint8_t usedChannels();
   MobaDevType getModuleType();
   uint8_t getModuleTypeID();

@@ -1,6 +1,7 @@
 # MobaBus
 MobaBus is an arduino based system to connect turnouts, sensors, lights and other model railroad accessories over can-bus.
-You can build custom components with sensors, accessories and others combined on one Arduino, up to 10 modules per Arduino.
+You can build custom components with sensors, accessories and others combined on one Arduino, up to 16 modules per Arduino,
+or flash one universal sketch and configure the board on the web page of MobaStation.
 The [MobaStation](https://github.com/Maggge/MobaStation) command station drives MobaBus modules with the Z21 app, the multiMAUS
 or a control software like Rocrail.
 
@@ -16,6 +17,8 @@ or a control software like Rocrail.
 | `MobaBus_House` | 1 accessory | lively house: a permanent light and rooms that switch on and off at random, a room can be a TV |
 | `MobaBus_Flicker` | 1 accessory | candle or fire, optionally with a second LED (eg. red embers) |
 | `MobaBus_Blink` | 1 accessory | flashing light, or two lights flashing alternately (level crossing), optionally fading like a bulb |
+| `MobaBus_Light` | 1 accessory | dimmable LED with on and off brightness, fades like a bulb if wanted |
+| `MobaBus_Universal` | up to 16 modules | builds the modules of a board from a configuration that is set over the bus, see below |
 
 Accessories are switched like turnouts: direction 1 (green/straight) = on, 0 = off.
 Turnout positions and the on/off state of lights survive a restart when MobaBus uses the EEPROM.
@@ -39,8 +42,10 @@ void setup() {
 All settings (angles, speed, times) come from the sketch. The EEPROM keeps addresses, states and settings that were
 changed over the bus (see CVs below).
 
-`MobaBus mobaBus(0, MOBABUS_NO_PIN, MOBABUS_NO_PIN)` uses the EEPROM from address 0 without button and status LED,
-for boards where every module has a sketch address and every pin is needed (see `examples/nano_module`).
+`MobaBus mobaBus(0)` uses the EEPROM from address 0 without button and status LED, for boards where every module has a
+sketch address or the configuration comes over the bus (see `examples/nano_module` and `examples/universal`). The code for
+the button is not linked then, about 1 KB less on a Nano. Before, `MobaBus(0)` meant button on pin 8 and LED on pin 9,
+write `MobaBus(0, 8, 9)` for that now.
 
 With `MobaBus mobaBus(EEPROMstart, progPin, statusLed)` modules without sketch address can get their address with
 a button (to GND) and a status LED. This allows one firmware for many identical boards:
@@ -66,6 +71,8 @@ MobaStation forwards it to the module with this address (CONFIG_WRITE/CONFIG_REA
 (`MobaBus_Sensor`) are only reached over the web interface, the Z21 protocol has no CV command for R-Bus modules.
 
 Written values are stored in the EEPROM and win over the sketch until CV8 = 8, they survive a new upload of the sketch.
+(With 16 instead of 10 module slots the CVs moved in the EEPROM: values written with an older MobaBus fall back to the sketch
+once.)
 The EEPROM slot of a module remembers the module type: when the sketch puts another module type into the slot (eg.
 modules added or reordered), its old CVs are dropped and the new module starts with the sketch values.
 
@@ -87,6 +94,7 @@ Module CVs (times in 10 ms or 10 s steps, brightness 0..255):
 | House | lit min (10 s) | lit max | dark min | dark max | startup | shutdown | brightness max | min (darkest TV scene) |
 | Flicker | brightness max | 0 candle, 1 fire | brightness min | | | | | |
 | Blink | period (10 ms) | fade (10 ms) | brightness max (on) | min (off phase) | | | | |
+| Light | brightness on | brightness off | fade (10 ms) | | | | | |
 
 The brightness CVs work on dimmable outputs (PWM pin or PCA9685), an output without PWM is simply on.
 The effects scale their levels into min..max: a flame never gets darker than min, a bulb with min > 0 glows on.
@@ -94,10 +102,53 @@ The effects scale their levels into min..max: a flame never gets darker than min
 A changed servo angle is taken at once when the servo stands in this position, so a turnout can be adjusted while
 watching it. `MobaBus::discover()` asks all modules for an ANNOUNCE (type, address, type id), the base for a module list.
 
+## Universal module
+
+One sketch for every board (`examples/universal`), what hangs on which pin is set on the MobaBus page of the MobaStation
+web interface ("Konfigurieren") and stored in the EEPROM of the board, also the addresses. Something added later only has to
+be entered there. The board is found with "Module suchen" by its board id, a random number made at the first start
+(from the RAM content after power on and the noise of the analog inputs). Boards answer the search after a random wait;
+a board that sees a packet with its own id from another board takes a new id and announces itself again, the web page
+then searches once more.
+
+```cpp
+MobaBus mobaBus(0);
+MobaBus_CAN can(10, CAN_125KBPS, MCP_8MHZ, 2);
+MobaBus_Universal board(mobaBus);
+
+void setup() {
+  mobaBus.begin();
+  mobaBus.attachInterface(&can);
+  board.begin();
+}
+```
+
+| Function | IOs | Needs |
+|---|---|---|
+| Digital (on/off) | 1 | output |
+| LED dimmable (`MobaBus_Light`) | 1 | PWM |
+| Candle, fire (`MobaBus_Flicker`) | 1, fire 1-2 | PWM |
+| Flashing light, alternating flasher (`MobaBus_Blink`) | 1 / 2 | output |
+| House (`MobaBus_House`) | 1-8, the first one can be the permanent light, rooms can be TVs | output, PWM for a TV |
+| Servo | 1 | pin, or channel of a PCA9685 in servo mode |
+| Sensors (`MobaBus_Sensor`, one feedback module) | 1-8 | input |
+
+IOs on an Arduino Nano with CAN module: D3-D9 and A0-A3 (PWM: D3, D5, D6, D9), A6/A7 as inputs only (no pull-up).
+Up to two PCA9685 boards at 0x40 and 0x41 on A4/A5 add 16 channels each. A PCA9685 has one frequency for all channels, so a
+board is either for lights (1 kHz) or for servos (50 Hz), set on the web page. A servo on a Nano pin takes timer 1, D9 and
+D10 have no PWM then.
+
+Limits of a Nano: 16 functions, the modules share 640 bytes of RAM (an LED takes 40 bytes, a candle 56, a house 145, a
+sensor module 73), a configuration that does not fit is refused. A function that cannot be built (IO used twice, no PWM, too
+many modules) is reported on the web page, the others work. Brightness, times and angles are the CVs of the modules.
+
+The configuration is read and written with `BOARD_READ`/`BOARD_WRITE` and the board id (registers in `MobaBus_Universal.h`).
+
 ## Examples
 
 | Example | What it shows |
 |---|---|
+| `universal` | one sketch for every board, configured on the web page of MobaStation |
 | `nano_module` | a complete module on a Nano: servo turnout, house with TV, fire, light and 8 sensors, no button needed |
 | `servo` | servo turnout with programming button and status LED |
 | `servo16x` | 16 servo turnouts on a PCA9685 |
@@ -125,7 +176,9 @@ go dark spread over the shutdown time and the permanent light goes last.
 
 `MobaBus_LightOutput` is an Arduino pin or a channel of a `MobaBus_PCA9685` board. Dimmed effects (candle, fire, TV,
 fading) need PWM: on a Nano with CAN module only pins 3, 5, 6 and 9 are left, a PCA9685 adds 16 dimmable channels over
-I2C (A4/A5). Use a separate PCA9685 for lights, servos need 60 Hz and LEDs flicker visibly there.
+I2C (A4/A5). Use a separate PCA9685 for lights, servos need 50-60 Hz and LEDs flicker visibly there.
+`MobaBus_PCA9685` writes the registers itself (no Adafruit library, about 2 KB less flash), `MobaBus_PCA9685(0x42, 50)`
+drives servos with `MobaBus_Servo(pca, channel, angle0, angle1, speed, autoOff)`.
 
 ```cpp
 MobaBus_PCA9685 lights(0x41);                           // 1 kHz PWM for LEDs
@@ -153,9 +206,11 @@ Three effect modules make the loop of the station about 10 % slower.
 
 ```
 make test        # host test on the PC (g++, no board needed)
-make examples    # compile all examples for the Arduino Mega
+make examples    # compile all examples for the Arduino Mega, the universal sketch also for the Nano
+make upload-nano PORT=/dev/ttyUSB0                       # flash examples/universal to a Nano (old bootloader)
+make upload-nano SKETCH=examples/nano_module             # another sketch
 ```
 
 Libraries needed:</br>
 <a href="https://github.com/coryjfowler/MCP_CAN_lib">MCP_CAN_lib</a></br>
-<a href="https://github.com/adafruit/Adafruit-PWM-Servo-Driver-Library">Adafruit-PWM-Servo-Driver-Library</a>
+<a href="https://github.com/adafruit/Adafruit-PWM-Servo-Driver-Library">Adafruit-PWM-Servo-Driver-Library</a> (only for `MobaBus_ServoPCA`)

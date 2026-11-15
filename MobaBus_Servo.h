@@ -27,6 +27,8 @@
 
 #include <Servo.h>
 
+#include "MobaBus_LightOutput.h"
+
 /**
  * Turnout driven by a servo on an Arduino pin. The position survives a restart
  * (MobaBus with EEPROM), without a saved position the servo starts at angle0.
@@ -35,6 +37,10 @@ class MobaBus_Servo : public MobaBus_Module {
 private:
     Servo servo;
     uint8_t pin;
+    MobaBus_LedDriver *driver = NULL;   //PCA9685 instead of a pin
+    void attachSignal();
+    void writeSignal(uint8_t angle);
+    void detachSignal();
     uint8_t angles[2];
     uint8_t actualAngle = 90;
     uint8_t targetAngle = 90;
@@ -54,6 +60,12 @@ public:
      * @param autoPowerOff ms after the move until the servo signal is switched off, 0 = never
      */
     MobaBus_Servo(uint8_t pin, uint8_t angle0, uint8_t angle1, uint8_t speed, uint16_t autoPowerOff);
+    /**
+     * Servo on a channel of a PCA9685 board, the board must run with 50 Hz
+     * (MobaBus_PCA9685(address, 50)), lights on the same board would flicker
+     */
+    MobaBus_Servo(MobaBus_LedDriver &driver, uint8_t channel, uint8_t angle0, uint8_t angle1, uint8_t speed, uint16_t autoPowerOff);
+    void end() override;
 
     bool begin();
     void loop();

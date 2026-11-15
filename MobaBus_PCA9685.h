@@ -24,24 +24,28 @@
 
 #include <Arduino.h>
 #include <Wire.h>
-#include <Adafruit_PWMServoDriver.h>
 
 #include "MobaBus_LightOutput.h"
 
 /**
- * PCA9685 board for lights: 16 dimmable channels over I2C (A4/A5 on the Nano,
- * 20/21 on the Mega). Several MobaBus_LightOutput share one object.
- * Not for servos on the same board: servos need 50-60 Hz, LEDs flicker visibly there.
+ * PCA9685 board: 16 PWM channels over I2C (A4/A5 on the Nano, 20/21 on the Mega).
+ * Several MobaBus_LightOutput share one object. The board has one frequency for all
+ * channels: lights need ~1 kHz (they flicker visibly at servo frequencies), servos 50 Hz.
+ * The registers are written directly, without the Adafruit library and its float math
+ * (about 2 KB less flash on a Nano).
  */
 class MobaBus_PCA9685 : public MobaBus_LedDriver{
 private:
-    Adafruit_PWMServoDriver driver;
+    uint8_t i2cAddress;
     uint16_t frequency;
+    uint8_t prescale = 0;
     bool started = false;
+    void writeReg(uint8_t reg, uint8_t value);
+    void writeChannel(uint8_t channel, uint16_t on, uint16_t off);
 public:
     /**
      * @param i2cAddress 0x40 .. 0x7F, set with the solder jumpers of the board
-     * @param frequency PWM frequency for the LEDs (24..1526 Hz)
+     * @param frequency PWM frequency, 24..1526 Hz (1000 for lights, 50 for servos)
      */
     MobaBus_PCA9685(uint8_t i2cAddress = 0x40, uint16_t frequency = 1000);
 
@@ -49,6 +53,15 @@ public:
     void begin() override;
     //value 0..4095
     void setChannel(uint8_t channel, uint16_t value, bool inverted) override;
+    //servo pulse in microseconds, 0 = no signal
+    void setPulseUs(uint8_t channel, uint16_t us) override;
+    //new frequency, the board is initialized again at the next begin()
+    void setFrequency(uint16_t frequency);
+    uint16_t getFrequency();
+    //all channels off
+    void allOff();
+    //true if the board answers on the I2C bus
+    bool present();
 };
 
 #endif

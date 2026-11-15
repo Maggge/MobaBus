@@ -37,7 +37,8 @@
 
 #define MAX_BUS_INTERFACES 3
 
-#define MAX_MODULES 10
+//16 slots: 1 + 16 * 48 bytes of EEPROM, a universal board needs up to 16 modules
+#define MAX_MODULES 16
 
 //busId of packets that were sent on this board (they are not routed again)
 #define MOBABUS_LOCAL MAX_BUS_INTERFACES
@@ -52,7 +53,18 @@
 //no button or no status LED (MobaBus with EEPROM)
 #define MOBABUS_NO_PIN 255
 
-#define MOBABUS_EEPROM_SIZE (1 + MAX_MODULES * (MODULE_MAX_CONFIG_SIZE + MODULE_CV_SIZE))
+//the last two bytes are the board id
+#define MOBABUS_EEPROM_SIZE (1 + MAX_MODULES * (MODULE_MAX_CONFIG_SIZE + MODULE_CV_SIZE) + 2)
+
+/**
+ * Board that is configured over the bus (MobaBus_Universal): gets the BOARD_* packets
+ * with its board id and answers DISCOVER with BOARD_ANNOUNCE
+ */
+class MobaBus_Board{
+public:
+    virtual void announceBoard() = 0;
+    virtual void boardPkg(MobaBus_Packet *pkg) = 0;
+};
 
 class MobaBus{
 private:
@@ -61,6 +73,24 @@ private:
 
     MobaBus_Module *modules[MAX_MODULES] = {NULL};
     uint8_t moduleCount = 0;
+
+    uint16_t boardID = 0;
+    MobaBus_Board *board = NULL;
+    uint16_t configurable = 0;      //bit n = module n belongs to the board
+    bool idChanged = false;         //new id after a collision, told with the next announces
+    void loadBoardID();
+    uint16_t makeBoardID(uint16_t old);
+    //a packet of another board with our id: take a new one
+    void checkBoardID(MobaBus_Packet *pkg);
+
+    //DISCOVER is answered after a random wait (0..50 ms): boards that answer at the same
+    //moment send identical CAN ids, and two boards with the same board id would not see each other
+    bool discoverPending = false;
+    MobaDevType discoverType = ALL;
+    uint32_t discoverStart = 0;
+    uint8_t discoverDelay = 0;
+    void startDiscoverAnswer(MobaDevType type);
+    void answerDiscover(MobaDevType type);
 
     MobaBus_Packet queue[MOBABUS_QUEUE_SIZE];
     uint8_t queueHead = 0;
@@ -100,6 +130,13 @@ private:
     bool ledState = false;
     void setLed(bool on);
     void addressingLoop(MobaBus_Packet *pkg, bool received, uint32_t pressedFor);
+
+    //button, status LED and the addressing with them: only the constructor with a button
+    //sets this, sketches without button do not link that code (~1 KB on a Nano)
+    bool (*button)(MobaBus *bus, uint8_t op, uint8_t id, MobaBus_Packet *pkg, bool received) = NULL;
+    static bool buttonTask(MobaBus *bus, uint8_t op, uint8_t id, MobaBus_Packet *pkg, bool received);
+    void buttonBegin();
+    void buttonLoop(MobaBus_Packet *pkg, bool received);
     void startNextAddressing();
     void offerModule(int8_t from);
     void endAddressing();
@@ -110,6 +147,14 @@ public:
      * from the sketch (setAddress()) and keep no state over a restart.
      */
     MobaBus(void);
+
+    /**
+     * Instantiate MobaBus with EEPROM storage (turnout positions, light states, CVs), without
+     * button and status LED: the modules get their address from the sketch or the command
+     * station (MobaBus_Universal)
+     * @param EEPROMstart first address of storage, MobaBus uses MOBABUS_EEPROM_SIZE bytes from here
+     */
+    MobaBus(uint16_t EEPROMstart);
 
     /**
      * Instantiate MobaBus with EEPROM storage (addresses of modules without sketch address,
@@ -125,7 +170,7 @@ public:
      * modules get their address from the sketch and every pin is needed
      * Attention: 8 and 9 are the brake pins of the Arduino Motor Shield
      */
-    MobaBus(uint16_t EEPROMstart, uint8_t progPin = 8, uint8_t statusLed = 9);
+    MobaBus(uint16_t EEPROMstart, uint8_t progPin, uint8_t statusLed);
 
     /**
      * Attach a Bus Interface, begin() of the interface is called here
@@ -164,6 +209,25 @@ public:
      * type, address, data = type id, channels, module slot, MobaBus version
      */
     void discover();
+
+    //announce module n: type id, channels, slot, version, board id, flags
+    void announce(uint8_t id);
+
+    /**
+     * Random id of this board, made at the first start and kept in the EEPROM
+     * (without EEPROM new at every start). The command station addresses a
+     * MobaBus_Universal board with it.
+     */
+    uint16_t getBoardID();
+    //true until the announces after a new board id (collision) went out
+    bool boardIDChanged();
+    void attachBoard(MobaBus_Board *board);
+    //module n belongs to the board (ANNOUNCE flag MOBABUS_ANNOUNCE_CONFIGURABLE)
+    void setConfigurable(uint8_t id, bool on);
+    uint8_t usedSlots();
+    MobaBus_Module *module(uint8_t id);
+    bool hasEEPROM();
+    uint16_t getEEPROMStart();
 
     /**
      * Send a packet on all interfaces. Packets that start on this board are also

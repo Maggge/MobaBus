@@ -22,14 +22,14 @@
 #include "MobaBus_Blink.h"
 
 MobaBus_Blink::MobaBus_Blink(MobaBus_LightOutput out, uint16_t periodMs){
-    init("MobaBus_Blink", ACCESSORIE, 7, 1);
+    init(F("MobaBus_Blink"), ACCESSORIE, 7, 1);
     this->out[0] = out;
     outCount = 1;
     period = periodMs < 20 ? 20 : periodMs;
 }
 
 MobaBus_Blink::MobaBus_Blink(MobaBus_LightOutput a, MobaBus_LightOutput b, uint16_t periodMs){
-    init("MobaBus_Blink", ACCESSORIE, 7, 1);
+    init(F("MobaBus_Blink"), ACCESSORIE, 7, 1);
     out[0] = a;
     out[1] = b;
     outCount = 2;

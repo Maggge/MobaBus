@@ -22,7 +22,7 @@
 #include "MobaBus_House.h"
 
 MobaBus_House::MobaBus_House(MobaBus_LightOutput permanent){
-    init("MobaBus_House", ACCESSORIE, 5, 1);
+    init(F("MobaBus_House"), ACCESSORIE, 5, 1);
     main = permanent;
 }
 

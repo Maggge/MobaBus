@@ -22,7 +22,7 @@
 #include "MobaBus_Standard_IO.h"
 
 MobaBus_Sensor::MobaBus_Sensor(uint8_t pin1, uint8_t pin2, uint8_t pin3, uint8_t pin4, uint8_t pin5, uint8_t pin6, uint8_t pin7, uint8_t pin8, bool pullup) {
-    init("MobaBus_Sensor", FEEDBACK, 100, 1);
+    init(F("MobaBus_Sensor"), FEEDBACK, 100, 1);
     pullUp = pullup;
     pin[0] = pin1;
     pin[1] = pin2;
@@ -32,6 +32,10 @@ MobaBus_Sensor::MobaBus_Sensor(uint8_t pin1, uint8_t pin2, uint8_t pin3, uint8_t
     pin[5] = pin6;
     pin[6] = pin7;
     pin[7] = pin8;
+    //MOBABUS_NO_PIN or 0: input not used
+    for(uint8_t i = 0; i < 8; i++){
+        if(pin[i] == MOBABUS_NO_PIN) pin[i] = 0;
+    }
 }
 
 void MobaBus_Sensor::setInverted(uint8_t mask){
@@ -40,7 +44,14 @@ void MobaBus_Sensor::setInverted(uint8_t mask){
 
 bool MobaBus_Sensor::readPin(uint8_t i){
     //with pull-up the input is active when it is pulled to GND
-    bool active = digitalRead(pin[i]) ? !pullUp : pullUp;
+    bool level;
+#if defined(__AVR_ATmega328P__)
+    //A6/A7 of the Nano are analog inputs only, no digitalRead() and no pull-up
+    if(pin[i] == A6 || pin[i] == A7) level = analogRead(pin[i]) >= 512;
+    else
+#endif
+    level = digitalRead(pin[i]);
+    bool active = level ? !pullUp : pullUp;
     return active != (bool)(invertMask & (1 << i));
 }
 
@@ -111,14 +122,22 @@ bool MobaBus_Sensor::setCV(uint8_t index, uint8_t value){
 
 //----------------------   MobaBus_Output   -------------------------------------
 
-MobaBus_Output::MobaBus_Output(uint8_t pin, bool inverted) {
-    init("MobaBus_Output", ACCESSORIE, 1, 1);
-    this->pin = pin;
+MobaBus_Output::MobaBus_Output(uint8_t pin, bool inverted)
+    : MobaBus_Output(MobaBus_LightOutput(pin), inverted) {
+}
+
+MobaBus_Output::MobaBus_Output(MobaBus_LightOutput out, bool inverted) {
+    init(F("MobaBus_Output"), ACCESSORIE, 1, 1);
+    this->out = out;
     this->inverted = inverted;
 }
 
+void MobaBus_Output::end(){
+    out.set(false);
+}
+
 bool MobaBus_Output::begin(){
-    pinMode(this->pin, OUTPUT);
+    out.begin();
     int32_t saved = loadState();
     state = saved > 0;
     started = true;
@@ -127,7 +146,7 @@ bool MobaBus_Output::begin(){
 }
 
 void MobaBus_Output::write(){
-    digitalWrite(pin, inverted ? !state : state);
+    out.set(inverted ? !state : state);
 }
 
 void MobaBus_Output::loop() {
@@ -175,7 +194,7 @@ bool MobaBus_Output::setCV(uint8_t index, uint8_t value){
 //----------------------   MobaBus_Turnout_2pin   --------------------------------
 
 MobaBus_Output_2pin::MobaBus_Output_2pin(uint8_t pin1, uint8_t pin2, bool inverted, uint16_t autoPowerOff){
-    init("MobaBus_Output_2pin", ACCESSORIE, 2, 1);
+    init(F("MobaBus_Output_2pin"), ACCESSORIE, 2, 1);
     pin[0] = pin1;
     pin[1] = pin2;
     this->inverted = inverted;

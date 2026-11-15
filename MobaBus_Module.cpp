@@ -21,15 +21,15 @@
 
 #include "MobaBus_Module.h"
 
-void MobaBus_Module::init(String name, MobaDevType type, uint8_t typeID, uint8_t usedChannels){
+void MobaBus_Module::init(const __FlashStringHelper *name, MobaDevType type, uint8_t typeID, uint8_t usedChannels){
   _moduleName = name;
   _moduleTypeID = typeID;
   _channels = usedChannels;
   _type = type;
 }
 
-String MobaBus_Module::moduleName(){
-  return _moduleName;
+const __FlashStringHelper *MobaBus_Module::moduleName(){
+  return _moduleName != NULL ? _moduleName : F("Module");
 }
 
 uint8_t MobaBus_Module::usedChannels(){

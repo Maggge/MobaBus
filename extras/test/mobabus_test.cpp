@@ -17,9 +17,12 @@
 #include "MobaBus_Flicker.h"
 #include "MobaBus_Blink.h"
 #include "MobaBus_UART.h"
+#include "MobaBus_Light.h"
+#include "MobaBus_Universal.h"
 #undef private
 #undef protected
 #include <deque>
+#include <vector>
 #include <algorithm>
 uint32_t fakeMillis = 1000; int pinLevel[100]; int pinWrites[100]; int pinPwm[100]; int pwmWrites[100]; int badPin = 0;
 SerialStub Serial; EEPROMClass EEPROM; TwoWire Wire; std::mt19937 rng(42);
@@ -28,16 +31,18 @@ int fails = 0;
 const int PROG = 26, LED = 27;
 
 struct FakeBus : MobaBus_Interface {
-  std::deque<MobaBus_Packet> rx; int sent = 0;
+  std::deque<MobaBus_Packet> rx; int sent = 0; std::vector<MobaBus_Packet> tx;
   bool begin(){ return true; }
-  bool Send(MobaDevType, uint16_t, uint8_t, MobaCmd, uint8_t, uint8_t*){ sent++; return true; }
+  bool Send(MobaDevType t, uint16_t a, uint8_t port, MobaCmd c, uint8_t len, uint8_t *d){
+    sent++; MobaBus_Packet p; p.meta.type = t; p.meta.address = a; p.meta.port = port; p.meta.cmd = c; p.len = len;
+    for(int i = 0; i < len; i++) p.data[i] = d[i]; tx.push_back(p); return true; }
   bool Receive(MobaBus_Packet &p){ if(rx.empty()) return false; p = rx.front(); rx.pop_front(); return true; }
   void push(MobaDevType t, uint16_t a, MobaCmd c){ MobaBus_Packet p; p.meta.type = t; p.meta.address = a; p.meta.port = 0; p.meta.cmd = c; rx.push_back(p); }
 };
 struct TestModule : MobaBus_Module {
   MobaDevType t; uint8_t typeId; int loops = 0;
   TestModule(MobaDevType t, uint8_t id): t(t), typeId(id) {}
-  bool begin(){ init("Test", t, typeId, 4); return true; }
+  bool begin(){ init(F("Test"), t, typeId, 4); return true; }
   void loop(){ loops++; }
   void processPkg(MobaBus_Packet*){}
 };
@@ -307,15 +312,24 @@ static void testBlink(){
 }
 
 static void testLightOutputPCA(){
+  Wire.present[0x41] = true;
   MobaBus_PCA9685 pca(0x41, 1000);
   MobaBus_LightOutput a(pca, 3), b(pca, 4, true);
   a.begin(); b.begin();
-  CHECK(pca.driver.begins == 1 && pca.driver.freq == 1000 && Wire.clock == 400000, "PCA initialized once, 1 kHz, 400 kHz I2C");
-  a.setLevel(255); CHECK(pca.driver.pin[3] == 4095, "full level = 4095");
-  a.setLevel(128); CHECK(pca.driver.pin[3] > 900 && pca.driver.pin[3] < 1200, "gamma: half perceived = ~1/4 power (%d)", pca.driver.pin[3]);
-  int w = pca.driver.pinWrites; a.setLevel(128);
-  CHECK(pca.driver.pinWrites == w, "unchanged level is not written again");
-  b.set(true); CHECK(pca.driver.pin[4] == 0, "inverted channel");
+  // prescale = round(25 MHz / (4096 * 1000 Hz)) - 1 = 5
+  CHECK(Wire.reg[0x41][0xFE] == 5 && Wire.reg[0x41][0] == 0xA0 && Wire.clock == 400000, "1 kHz (prescale %d), running with auto increment, 400 kHz I2C", Wire.reg[0x41][0xFE]);
+  a.setLevel(255); CHECK(Wire.duty(0x41, 3) == 4095, "full level = fully on");
+  a.setLevel(128); CHECK(Wire.duty(0x41, 3) > 900 && Wire.duty(0x41, 3) < 1200, "gamma: half perceived = ~1/4 power (%d)", Wire.duty(0x41, 3));
+  int w = Wire.transmissions; a.setLevel(128);
+  CHECK(Wire.transmissions == w, "unchanged level is not written again");
+  b.set(true); CHECK(Wire.duty(0x41, 4) == 0, "inverted channel");
+  // servo board: 50 Hz, prescale 121, 1500 us = 1500 * 25 / 122 steps
+  MobaBus_PCA9685 sv(0x42, 50); sv.setPulseUs(0, 1500);
+  CHECK(Wire.reg[0x42][0xFE] == 121 && Wire.off(0x42, 0) == 307, "servo pulse (prescale %d, off %d)", Wire.reg[0x42][0xFE], Wire.off(0x42, 0));
+  sv.setPulseUs(0, 0); CHECK(Wire.duty(0x42, 0) == 0, "no signal");
+  CHECK(pca.present() && !sv.present(), "board detection");
+  sv.setFrequency(1000); sv.setChannel(1, 2000, false);
+  CHECK(Wire.reg[0x42][0xFE] == 5, "new frequency after setFrequency()");
 }
 
 static void testReaddress(){
@@ -456,9 +470,200 @@ static void testConfig(){
     TestModule loose(FEEDBACK, 15); mb.attachModule(&loose);
     mb.discover();
     int ann = 0; bool zero = false; MobaBus_Packet p;
-    for(int i = 0; i < 20; i++){ fakeMillis++; if(mb.loop(&p) && p.meta.cmd == ANNOUNCE){ ann++; if(p.meta.address == 0 && p.data[0] == 15) zero = true; } }
+    // the answer comes after a random wait of up to 50 ms
+    for(int i = 0; i < 80; i++){ fakeMillis++; if(mb.loop(&p) && p.meta.cmd == ANNOUNCE){ ann++; if(p.meta.address == 0 && p.data[0] == 15) zero = true; } }
     CHECK(ann == 4 && zero, "4 modules announced, the one without address too (%d)", ann);
   }
+}
+
+
+// dimmable light: on/off brightness and fading
+static void testLight(){
+  memset(EEPROM.mem, 0, sizeof(EEPROM.mem));
+  MobaBus mb(0); FakeBus bus; mb.begin(); mb.attachInterface(&bus);
+  MobaBus_Light led((MobaBus_LightOutput(9))); led.setAddress(930); mb.attachModule(&led);
+  CHECK(pinPwm[9] == 0, "starts off");
+  uint8_t on[2] = {1, 1}, off[2] = {0, 1};
+  mb.sendPkg(ACCESSORIE, 930, SET, 2, on); run(mb, 20);
+  CHECK(pinPwm[9] == 255 && led.isOn(), "on at once without fade");
+  led.writeCV(35, 50); led.writeCV(34, 40);        // 500 ms fade, glows with 40 while off
+  mb.sendPkg(ACCESSORIE, 930, SET, 2, off); run(mb, 250);
+  CHECK(pinPwm[9] > 20 && pinPwm[9] < 200, "half way after 250 ms (%d)", pinPwm[9]);
+  run(mb, 400);
+  int glow = (40 * 40) / 255;
+  CHECK(pinPwm[9] == glow, "off brightness reached (%d, want %d)", pinPwm[9], glow);
+  led.writeCV(33, 128); mb.sendPkg(ACCESSORIE, 930, SET, 2, on); run(mb, 700);
+  CHECK(pinPwm[9] == (128 * 128) / 255, "on brightness 128 (%d)", pinPwm[9]);
+  MobaBus_Light plain((MobaBus_LightOutput(4))); plain.setAddress(931); mb.attachModule(&plain);
+  plain.writeCV(35, 50); mb.sendPkg(ACCESSORIE, 931, SET, 2, on); run(mb, 20);
+  CHECK(pinLevel[4] == 1, "pin without PWM switches at once");
+}
+
+// universal board: configuration over BOARD_WRITE, modules built from it
+static FakeBus *uniBus; static MobaBus *uniMb;
+static MobaBus_Packet *boardCmd(MobaCmd cmd, uint16_t board, uint16_t reg, std::vector<uint8_t> v){
+  MobaBus_Packet p; p.meta.type = ALL; p.meta.address = 0; p.meta.port = 0; p.meta.cmd = cmd;
+  p.data[0] = board >> 8; p.data[1] = board; p.data[2] = reg >> 8; p.data[3] = reg; p.len = 4;
+  for(uint8_t x: v) p.data[p.len++] = x;
+  uniBus->tx.clear(); uniBus->rx.push_back(p);
+  // one packet per loop(): after a new configuration the local packets of the modules come first
+  for(int i = 0; i < 60; i++){
+    run(*uniMb, 10);
+    for(auto &t: uniBus->tx) if(t.meta.cmd == BOARD_INFO && t.data[2] == p.data[2] && t.data[3] == p.data[3]){ static MobaBus_Packet r; r = t; return &r; }
+  }
+  return NULL;
+}
+static uint8_t uniWrite(uint16_t reg, std::vector<uint8_t> v){
+  MobaBus_Packet *r = boardCmd(BOARD_WRITE, uniMb->getBoardID(), reg, v); return r ? r->data[4] : 99; }
+static void uniSlot(uint8_t s, uint8_t f, std::vector<uint8_t> io, uint16_t addr, uint8_t p1 = 0, uint8_t p2 = 0){
+  uint16_t r = 16 + s * 13; uniWrite(r, {f});
+  std::vector<uint8_t> ios(8, 255); for(size_t i = 0; i < io.size(); i++) ios[i] = io[i];
+  uniWrite(r + 1, {ios[0], ios[1], ios[2], ios[3]}); uniWrite(r + 5, {ios[4], ios[5], ios[6], ios[7]});
+  uniWrite(r + 9, {p1, p2, (uint8_t)addr, (uint8_t)(addr >> 8)});
+}
+//after the answer the INFO and ANNOUNCE packets of the new modules are still in the queue
+static MobaBus_Packet *uniTake(){ MobaBus_Packet *r = boardCmd(BOARD_WRITE, uniMb->getBoardID(), 0, {1}); static MobaBus_Packet c; if(r) c = *r; run(*uniMb, 200); return r ? &c : NULL; }
+
+static void testUniversal(){
+  CHECK(MOBABUS_EEPROM_SIZE + 2 + UNI_SLOTS * UNI_SLOT_REGS <= 1024, "configuration fits into the EEPROM of a Nano");
+  memset(EEPROM.mem, 0xFF, sizeof(EEPROM.mem)); memset(Wire.present, 0, sizeof(Wire.present));
+  for(int p = 0; p < 30; p++){ pinLevel[p] = HIGH; pinPwm[p] = 0; }
+  MobaBus mb(0); FakeBus bus; uniBus = &bus; uniMb = &mb;
+  mb.begin(); mb.attachInterface(&bus);
+  MobaBus_Universal uni(mb); uni.begin();
+  uint16_t id = mb.getBoardID();
+  CHECK(id != 0 && id != 0xFFFF, "board id made");
+  CHECK(mb.usedSlots() == 0, "empty configuration");
+
+  // discover: the board answers although it has no module
+  bus.tx.clear(); bus.push(ALL, 0, DISCOVER); run(mb, 100);
+  bool ann = false; for(auto &t: bus.tx) if(t.meta.cmd == BOARD_ANNOUNCE && t.data[0] == (id >> 8) && t.data[1] == (id & 0xFF) && t.data[5] == 16) ann = true;
+  CHECK(ann, "BOARD_ANNOUNCE on DISCOVER");
+
+  // reading: abilities, slot bytes, unknown register, other board
+  MobaBus_Packet *r = boardCmd(BOARD_READ, id, 256 + 3, {3});
+  CHECK(r && r->data[4] == BOARD_OK && r->len == 8, "read 3 registers");
+  CHECK(r && r->data[5] == (UNI_CAP_IN | UNI_CAP_OUT | UNI_CAP_SERVO | UNI_CAP_PWM) && r->data[6] == (UNI_CAP_IN | UNI_CAP_OUT | UNI_CAP_SERVO),
+        "D3 has PWM, D4 not");
+  r = boardCmd(BOARD_READ, id, 256 + 10, {1}); CHECK(r && r->data[5] == 0, "CS pin of the CAN module is not offered");
+  r = boardCmd(BOARD_READ, id, 256 + 20, {1}); CHECK(r && r->data[5] == (UNI_CAP_IN | UNI_CAP_ANALOG), "A6 input only");
+  r = boardCmd(BOARD_READ, id, 16, {2}); CHECK(r && r->data[5] == 0 && r->data[6] == 255, "empty slot: no function, no IO");
+  r = boardCmd(BOARD_READ, id, 600, {1}); CHECK(r && r->data[4] == BOARD_UNKNOWN, "unknown register");
+  CHECK(uniWrite(4, {3}) == BOARD_READONLY && uniWrite(16, {UNI_FUNCTIONS}) == BOARD_INVALID, "read only and invalid writes");
+  CHECK(boardCmd(BOARD_READ, id ^ 1, 0, {1}) == NULL, "another board id is not answered");
+
+  // the Berg: 2 sensors, LED, 2 candles on Nano pins
+  uniSlot(0, UNI_SENSOR, {3, 4}, 2);
+  uniSlot(1, UNI_LED, {9}, 1011);
+  uniSlot(2, UNI_CANDLE, {5}, 1015);
+  uniSlot(3, UNI_CANDLE, {6}, 1016);
+  r = uniTake();
+  CHECK(r && r->data[4] == BOARD_OK && r->data[5] == BOARD_OK && r->data[6] == 255, "configuration taken (status %d)", r ? r->data[4] : -1);
+  CHECK(mb.usedSlots() == 4, "4 modules built");
+  CHECK(mb.module(0)->getModuleTypeID() == 100 && mb.module(0)->address() == 2, "sensor = feedback module 2");
+  CHECK(mb.module(1)->getModuleTypeID() == 8 && mb.module(1)->address() == 1011, "LED at 1011");
+  CHECK(mb.module(2)->getModuleTypeID() == 6 && mb.module(3)->address() == 1016, "candles");
+  int announces = 0; for(auto &t: bus.tx) if(t.meta.cmd == ANNOUNCE && t.len == 7 && (t.data[6] & MOBABUS_ANNOUNCE_CONFIGURABLE) && t.data[4] == (id >> 8)) announces++;
+  CHECK(announces == 4, "new modules announce themselves with board id and flag (%d)", announces);
+
+  uint8_t on[2] = {1, 1};
+  mb.sendPkg(ACCESSORIE, 1011, SET, 2, on); mb.sendPkg(ACCESSORIE, 1015, SET, 2, on); run(mb, 300);
+  CHECK(pinPwm[9] == 255, "LED on");
+  CHECK(pinPwm[5] > 0, "candle flickers");
+  bus.tx.clear(); pinLevel[3] = LOW; run(mb, 200);
+  bool fb = false; for(auto &t: bus.tx) if(t.meta.type == FEEDBACK && t.meta.cmd == INFO && t.meta.address == 2 && (t.data[0] & 1)) fb = true;
+  CHECK(fb, "input D3 reported on feedback module 2");
+  pinLevel[3] = HIGH;
+  mb.module(1)->writeCV(33, 100);
+
+  // errors: the other slots are built anyway
+  uniSlot(4, UNI_CANDLE, {4}, 1017);
+  r = uniTake(); CHECK(r && r->data[4] == BOARD_IO_UNSUITED && r->data[6] == 4 && mb.usedSlots() == 4, "candle without PWM refused, slot 4");
+  uniSlot(4, UNI_LED, {5}, 1017);
+  r = uniTake();
+ CHECK(r && r->data[4] == BOARD_IO_TWICE, "IO used twice (status %d slot %d)", r ? r->data[4] : -1, r ? r->data[6] : -1);
+  uniSlot(4, UNI_ALTERNATE, {7}, 1017);
+  r = uniTake(); CHECK(r && r->data[4] == BOARD_IO_COUNT, "alternating flasher needs 2 IOs (status %d slot %d)", r ? r->data[4] : -1, r ? r->data[6] : -1);
+  uniSlot(4, UNI_SERVO, {7}, 1018);
+  r = uniTake(); CHECK(r && r->data[4] == BOARD_TIMER && r->data[6] == 1, "servo on a pin: no PWM on pin 9 (slot %d)", r ? r->data[6] : -1);
+  CHECK(pinPwm[5] == 0 || mb.module(2) != NULL, "rebuilt after the error");
+
+  // PCA9685 for lights, then for servos
+  Wire.present[0x40] = true;
+  uniSlot(4, UNI_LED, {UNI_PCA_IO + 2}, 1017);
+  r = uniTake(); CHECK(r && r->data[4] == BOARD_OK && uni.capabilities(UNI_PCA_IO) == (UNI_CAP_OUT | UNI_CAP_PWM), "LED on the PCA9685");
+  mb.sendPkg(ACCESSORIE, 1017, SET, 2, on); run(mb, 20);
+  CHECK(Wire.duty(0x40, 2) == 4095 && Wire.reg[0x40][0xFE] == 5, "PCA channel on, 1 kHz (duty %d, prescale %d)", Wire.duty(0x40, 2), Wire.reg[0x40][0xFE]);
+  CHECK(uniWrite(1, {1}) == BOARD_OK, "PCA 0x40 for servos");
+  r = uniTake(); CHECK(r && r->data[4] == BOARD_IO_UNSUITED && uni.capabilities(UNI_PCA_IO) == UNI_CAP_SERVO, "no LED on a servo board");
+  uniSlot(4, UNI_SERVO, {UNI_PCA_IO + 3}, 1018);
+  r = uniTake(); CHECK(r && r->data[4] == BOARD_OK && Wire.reg[0x40][0xFE] == 121, "servo on the PCA, 50 Hz");
+  run(mb, 100);
+  CHECK(Wire.off(0x40, 3) > 100 && Wire.off(0x40, 3) < 500, "servo pulse (%d)", Wire.off(0x40, 3));
+
+  // module pool
+  for(int s = 5; s < 16; s++) uniSlot(s, UNI_HOUSE, {}, 0);
+  for(int s = 5; s < 9; s++){ uint8_t io = 14 + (s - 5); uniSlot(s, UNI_HOUSE, {io}, 1100 + s); }
+  r = uniTake(); CHECK(r && r->data[4] == BOARD_POOL_FULL, "houses do not fit (status %d)", r ? r->data[4] : -1);
+  for(int s = 5; s < 16; s++) uniSlot(s, UNI_NONE, {}, 0);
+  r = uniTake(); CHECK(r && r->data[4] == BOARD_OK, "fits again");
+
+  // restart: configuration, addresses and CVs survive
+  uint8_t cv = 0; mb.module(1)->readCV(33, cv);
+  { MobaBus mb2(0); FakeBus bus2; mb2.begin(); mb2.attachInterface(&bus2);
+    MobaBus_Universal u2(mb2); u2.begin();
+    uint8_t v = 0; if(mb2.module(1)) mb2.module(1)->readCV(33, v);
+    CHECK(mb2.getBoardID() == id && mb2.usedSlots() == 5 && mb2.module(1) && mb2.module(1)->address() == 1011 && v == 100 && cv == 100,
+          "after a restart (slots %d, CV33 %d)", mb2.usedSlots(), v); }
+  uniBus = &bus; uniMb = &mb;
+  // another function in slot 1: the CVs of the LED are dropped
+  uniSlot(1, UNI_DIGITAL, {9}, 1011);
+  r = uniTake(); uint8_t inv = 9; mb.module(1)->readCV(33, inv);
+  CHECK(r && r->data[4] == BOARD_OK && mb.module(1)->getModuleTypeID() == 1 && inv == 0, "new function starts with its defaults");
+  // without address the module waits and an old address does not come back
+  uniSlot(1, UNI_DIGITAL, {9}, 0); uniTake();
+  CHECK(!mb.module(1)->initialized(), "slot without address waits");
+}
+
+// two boards with the same board id: both see the other one and take new ids
+struct LinkBus : MobaBus_Interface {
+  std::deque<MobaBus_Packet> rx; LinkBus *peer = NULL; std::vector<MobaBus_Packet> tx;
+  bool begin(){ return true; }
+  bool Send(MobaDevType t, uint16_t a, uint8_t port, MobaCmd c, uint8_t len, uint8_t *d){
+    MobaBus_Packet p; p.meta.type = t; p.meta.address = a; p.meta.port = port; p.meta.cmd = c; p.len = len;
+    for(int i = 0; i < len; i++) p.data[i] = d[i];
+    tx.push_back(p); if(peer) peer->rx.push_back(p); return true; }
+  bool Receive(MobaBus_Packet &p){ if(rx.empty()) return false; p = rx.front(); rx.pop_front(); return true; }
+};
+static void testBoardCollision(){
+  memset(EEPROM.mem, 0xFF, sizeof(EEPROM.mem));
+  const uint16_t a = 0, b = 2000;
+  uint16_t same = 0x1234;
+  memcpy(&EEPROM.mem[a + MOBABUS_EEPROM_SIZE - 2], &same, 2); memcpy(&EEPROM.mem[b + MOBABUS_EEPROM_SIZE - 2], &same, 2);
+  MobaBus ma(a), mb(b); LinkBus la, lb; la.peer = &lb; lb.peer = &la;
+  ma.begin(); mb.begin(); ma.attachInterface(&la); mb.attachInterface(&lb);
+  MobaBus_Universal ua(ma), ub(mb); ua.begin(); ub.begin();
+  MobaBus_Light led((MobaBus_LightOutput(3))); led.setAddress(950); mb.attachModule(&led);
+  CHECK(ma.getBoardID() == 0x1234 && mb.getBoardID() == 0x1234, "both boards start with the same id");
+  // the station asks: DISCOVER reaches both boards
+  MobaBus_Packet d; d.meta.type = ALL; d.meta.address = 0; d.meta.port = 0; d.meta.cmd = DISCOVER; d.len = 0;
+  la.rx.push_back(d); lb.rx.push_back(d); la.tx.clear(); lb.tx.clear();
+  for(int i = 0; i < 30; i++){ fakeMillis += 5; ma.loop(); mb.loop(); }
+  uint16_t ia = ma.getBoardID(), ib = mb.getBoardID();
+  CHECK(ia != ib, "ids differ after the collision (%04X %04X)", ia, ib);
+  uint16_t sa, sb; memcpy(&sa, &EEPROM.mem[a + MOBABUS_EEPROM_SIZE - 2], 2); memcpy(&sb, &EEPROM.mem[b + MOBABUS_EEPROM_SIZE - 2], 2);
+  CHECK(sa == ia && sb == ib, "new ids stored");
+  bool flagged = false, modFlag = false;
+  for(auto &t: la.tx) if(t.meta.cmd == BOARD_ANNOUNCE && t.len == 8 && (t.data[7] & MOBABUS_BOARD_NEW_ID) && t.data[0] == (ia >> 8)) flagged = true;
+  for(auto &t: lb.tx) if(t.meta.cmd == ANNOUNCE && (t.data[6] & MOBABUS_ANNOUNCE_NEW_ID) && t.data[4] == (ib >> 8) && t.data[5] == (ib & 0xFF)) modFlag = true;
+  CHECK(flagged && modFlag, "announced again with the new id and the flag");
+  // the next answers carry no flag and do not change the ids any more
+  la.tx.clear(); la.rx.push_back(d); lb.rx.push_back(d);
+  for(int i = 0; i < 30; i++){ fakeMillis += 5; ma.loop(); mb.loop(); }
+  bool again = false; for(auto &t: la.tx) if(t.meta.cmd == BOARD_ANNOUNCE && (t.data[7] & MOBABUS_BOARD_NEW_ID)) again = true;
+  CHECK(ma.getBoardID() == ia && mb.getBoardID() == ib && !again, "stable afterwards");
+  // different ids are not touched by the packets of the other board
+  CHECK(ma.makeBoardID(0) != 0 && ma.makeBoardID(0x4321) != 0x4321, "new id differs from the old one");
 }
 
 int main(){
@@ -550,6 +755,9 @@ int main(){
   testUart();
   testCan();
   testConfig();
+  testLight();
+  testUniversal();
+  testBoardCollision();
 
   printf("%s (%d failures)\n", fails ? "FAILED" : "all MobaBus tests passed", fails);
   return fails != 0;

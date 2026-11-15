@@ -22,12 +22,37 @@
 #include "MobaBus_Servo.h"
 
 MobaBus_Servo::MobaBus_Servo(uint8_t pin, uint8_t angle0, uint8_t angle1, uint8_t speed, uint16_t autoPowerOff) {
-    init("MobaBus_Servo", ACCESSORIE, 3, 1);
+    init(F("MobaBus_Servo"), ACCESSORIE, 3, 1);
     this->pin = pin;
     this->autoPowerOff = autoPowerOff;
     angles[0] = angle0;
     angles[1] = angle1;
     moveSpeed = (uint8_t)255 - speed;
+}
+
+MobaBus_Servo::MobaBus_Servo(MobaBus_LedDriver &driver, uint8_t channel, uint8_t angle0, uint8_t angle1, uint8_t speed, uint16_t autoPowerOff)
+    : MobaBus_Servo(channel, angle0, angle1, speed, autoPowerOff) {
+    this->driver = &driver;
+}
+
+void MobaBus_Servo::attachSignal(){
+    if(driver == NULL) servo.attach(pin);
+}
+
+void MobaBus_Servo::writeSignal(uint8_t angle){
+    //the pulse of the Servo library: 544 us at 0 degrees, 2400 us at 180 degrees
+    if(driver != NULL) driver->setPulseUs(pin, 544 + (uint16_t)angle * 1856 / 180);
+    else servo.write(angle);
+}
+
+void MobaBus_Servo::detachSignal(){
+    if(driver != NULL) driver->setPulseUs(pin, 0);
+    else servo.detach();
+}
+
+void MobaBus_Servo::end(){
+    if(active) detachSignal();
+    active = false;
 }
 
 bool MobaBus_Servo::begin(){
@@ -36,8 +61,8 @@ bool MobaBus_Servo::begin(){
     int32_t saved = loadState();
     dir = saved > 0;
     actualAngle = targetAngle = angles[dir];
-    servo.attach(pin);
-    servo.write(actualAngle);
+    attachSignal();
+    writeSignal(actualAngle);
     active = true;
     //loop() switches the signal off after autoPowerOff, begin() does not wait
     idleSince = millis();
@@ -50,16 +75,16 @@ void MobaBus_Servo::loop(){
     lastMove = actualTime;
     if(actualAngle != targetAngle){
         if(!active){
-            servo.attach(pin);
+            attachSignal();
             active = true;
         }
         actualAngle += targetAngle > actualAngle ? 1 : -1;
-        servo.write(actualAngle);
+        writeSignal(actualAngle);
         idleSince = actualTime;
     }
     else if(autoPowerOff && active && actualTime - idleSince >= autoPowerOff){    
         active = false;
-        servo.detach();
+        detachSignal();
     }
 }
 
@@ -104,7 +129,7 @@ void MobaBus_Servo::setTurnout(bool dir, bool power){
         //the deactivate command only switches the signal off when the servo has arrived,
         //it comes right after the activate command and must not stop the move
         if(autoPowerOff){
-            servo.detach();
+            detachSignal();
             active = false;
         }
     }

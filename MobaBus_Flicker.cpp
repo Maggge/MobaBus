@@ -22,14 +22,14 @@
 #include "MobaBus_Flicker.h"
 
 MobaBus_Flicker::MobaBus_Flicker(MobaBus_LightOutput out, MobaBus_FlickerMode mode){
-    init("MobaBus_Flicker", ACCESSORIE, 6, 1);
+    init(F("MobaBus_Flicker"), ACCESSORIE, 6, 1);
     this->out[0] = out;
     outCount = 1;
     this->mode = mode;
 }
 
 MobaBus_Flicker::MobaBus_Flicker(MobaBus_LightOutput out1, MobaBus_LightOutput out2, MobaBus_FlickerMode mode){
-    init("MobaBus_Flicker", ACCESSORIE, 6, 1);
+    init(F("MobaBus_Flicker"), ACCESSORIE, 6, 1);
     out[0] = out1;
     out[1] = out2;
     outCount = 2;
