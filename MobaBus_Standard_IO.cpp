@@ -38,6 +38,25 @@ MobaBus_Sensor::MobaBus_Sensor(uint8_t pin1, uint8_t pin2, uint8_t pin3, uint8_t
     }
 }
 
+MobaBus_Sensor::MobaBus_Sensor(MobaBus_InputDriver &driver, uint8_t pin1, uint8_t pin2, uint8_t pin3, uint8_t pin4, uint8_t pin5, uint8_t pin6, uint8_t pin7, uint8_t pin8, bool pullup) {
+    init(F("MobaBus_Sensor"), FEEDBACK, 100, 1);
+    inputs = &driver;
+    pullUp = pullup;
+    pin[0] = pin1;
+    pin[1] = pin2;
+    pin[2] = pin3;
+    pin[3] = pin4;
+    pin[4] = pin5;
+    pin[5] = pin6;
+    pin[6] = pin7;
+    pin[7] = pin8;
+}
+
+//on a chip 0 is a pin, MOBABUS_NO_PIN marks an unused input
+bool MobaBus_Sensor::used(uint8_t i){
+    return inputs != NULL ? pin[i] < 16 : pin[i] != 0;
+}
+
 void MobaBus_Sensor::setInverted(uint8_t mask){
     invertMask = mask;
 }
@@ -45,6 +64,8 @@ void MobaBus_Sensor::setInverted(uint8_t mask){
 bool MobaBus_Sensor::readPin(uint8_t i){
     //with pull-up the input is active when it is pulled to GND
     bool level;
+    if(inputs != NULL) level = (inputs->readInputs() >> pin[i]) & 1;
+    else
 #if defined(__AVR_ATmega328P__)
     //A6/A7 of the Nano are analog inputs only, no digitalRead() and no pull-up
     if(pin[i] == A6 || pin[i] == A7) level = analogRead(pin[i]) >= 512;
@@ -57,13 +78,13 @@ bool MobaBus_Sensor::readPin(uint8_t i){
 
 bool MobaBus_Sensor::begin(){
     for (int i = 0; i < 8; i++){
-        if(pin[i] != 0) {
-            pinMode(pin[i], pullUp ? INPUT_PULLUP : INPUT);
-        }
+        if(!used(i)) continue;
+        if(inputs != NULL) inputs->beginInput(pin[i], pullUp);
+        else pinMode(pin[i], pullUp ? INPUT_PULLUP : INPUT);
     }
     //the real state, the first report must not claim "all free"
     for (int i = 0; i < 8; i++){
-        if(pin[i] != 0) state[i] = readPin(i);
+        if(used(i)) state[i] = readPin(i);
     }
     return true;
 }
@@ -72,7 +93,7 @@ void MobaBus_Sensor::loop(){
     uint32_t now = millis();
     bool changed = false;
     for(int i = 0; i < 8; i++){
-        if(pin[i] == 0) continue;
+        if(!used(i)) continue;
         if(now - lastChange[i] < 80) continue;     //debounce, overflow safe
         bool newState = readPin(i);
         if(newState != state[i]){

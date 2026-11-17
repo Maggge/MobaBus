@@ -20,6 +20,7 @@
 */
 
 #include "MobaBus_Flicker.h"
+#include "MobaBus_Log.h"
 
 MobaBus_Flicker::MobaBus_Flicker(MobaBus_LightOutput out, MobaBus_FlickerMode mode){
     init(F("MobaBus_Flicker"), ACCESSORIE, 6, 1);
@@ -50,7 +51,7 @@ bool MobaBus_Flicker::begin(){
     for(uint8_t i = 0; i < outCount; i++){
         out[i].begin();
         if(!out[i].isDimmable()){
-            Serial.println(F("MobaBus_Flicker: output without PWM, it only lights steadily"));
+            MOBABUS_SERIAL.println(F("MobaBus_Flicker: output without PWM, it only lights steadily"));
         }
     }
     if(loadState() > 0){

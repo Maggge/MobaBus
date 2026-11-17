@@ -27,17 +27,30 @@
 #include "MobaBus_LightOutput.h"
 
 /**
+ * Chip with digital inputs, eg. MobaBus_MCP23017. MobaBus_Sensor only uses this interface,
+ * so the code of a driver is only linked into sketches that create one.
+ */
+class MobaBus_InputDriver{
+public:
+    virtual void beginInput(uint8_t pin, bool pullUp) = 0;
+    //all inputs, bit n = pin n
+    virtual uint16_t readInputs() = 0;
+};
+
+/**
  * 8 inputs = one feedback module (R-Bus), the state of all 8 is sent as one byte
  */
 class MobaBus_Sensor : public MobaBus_Module{
 private:
     uint8_t pin[8];
+    MobaBus_InputDriver *inputs = NULL;
     bool pullUp;
     uint8_t invertMask = 0;
     bool state[8] = {0,0,0,0,0,0,0,0};
     uint32_t lastChange[8] = {0,0,0,0,0,0,0,0};
     void sendStates();
     bool readPin(uint8_t i);
+    bool used(uint8_t i);
 public:
     /**
      * Constructor
@@ -46,6 +59,11 @@ public:
      * @param pullup if true pinMode is INPUT_PULLUP else INPUT
      */
     MobaBus_Sensor(uint8_t pin1, uint8_t pin2, uint8_t pin3, uint8_t pin4, uint8_t pin5, uint8_t pin6, uint8_t pin7, uint8_t pin8, bool pullup);
+    /**
+     * Inputs on a chip, eg. pins 0..15 of a MobaBus_MCP23017
+     * @param pinX pin of the chip, MOBABUS_NO_PIN if not used (0 is a pin here)
+     */
+    MobaBus_Sensor(MobaBus_InputDriver &driver, uint8_t pin1, uint8_t pin2, uint8_t pin3, uint8_t pin4, uint8_t pin5, uint8_t pin6, uint8_t pin7, uint8_t pin8, bool pullup);
 
     //bit i = input i+1 reports the opposite (eg. a light barrier that is LOW while free)
     void setInverted(uint8_t mask);

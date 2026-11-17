@@ -30,7 +30,6 @@ MobaBus_CAN can(10, CAN_125KBPS, MCP_8MHZ, 2);
 MobaBus_Universal board(mobaBus);
 
 void setup() {
-  Serial.begin(115200);
   mobaBus.begin();
   mobaBus.attachInterface(&can);
   board.begin();

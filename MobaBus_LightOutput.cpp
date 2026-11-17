@@ -40,7 +40,7 @@ bool MobaBus_LightOutput::connected(){
 }
 
 bool MobaBus_LightOutput::isDimmable(){
-    if(driver != NULL) return true;
+    if(driver != NULL) return driver->dimmable();
     return pin != 255 && digitalPinHasPWM(pin);
 }
 
@@ -66,7 +66,10 @@ uint8_t MobaBus_LightOutput::level(){
 void MobaBus_LightOutput::setLevel(uint8_t level){
     if(level == current) return;
     current = level;
-    if(driver != NULL){
+    if(driver != NULL && !driver->dimmable()){
+        driver->setChannel(channel, level >= 128 ? 4095 : 0, inverted);
+    }
+    else if(driver != NULL){
         //gamma 2: 0..255 -> 0..4095
         uint16_t v = ((uint32_t)level * level * 4095UL) / 65025UL;
         driver->setChannel(channel, v, inverted);

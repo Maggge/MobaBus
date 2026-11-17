@@ -25,6 +25,7 @@
 #include "MobaBus.h"
 #include "MobaBus_LightOutput.h"
 #include "MobaBus_PCA9685.h"
+#include "MobaBus_MCP23017.h"
 
 /*
   One sketch for every board: which function hangs on which IO is configured over the bus
@@ -33,14 +34,16 @@
   of a sketch: accessory or feedback address, CVs, state.
 
   IOs: Arduino pin number (Nano: D3-D9, A0-A3 = 14-17, A6/A7 = 20/21 inputs only),
-       channel n of the PCA9685 at 0x40 = 100 + n, at 0x41 = 116 + n.
+       channel n of the PCA9685 at 0x40 = 100 + n, at 0x41 = 116 + n,
+       pin n of the MCP23017 at 0x20 = 132 + n, at 0x21 = 148 + n (n 0-7 = GPA0-7, 8-15 = GPB0-7).
   A PCA9685 runs either for lights (1 kHz) or for servos (50 Hz), see register 1/2.
+  A MCP23017 pin is a digital input or output (no PWM, no servo), GPA7/GPB7 outputs only.
 
   Registers:
     0       write 1 = take the configuration (store, build the modules again),
             read = status of the last take (MobaBoardStatus)
     1, 2    mode of the PCA9685 at 0x40 / 0x41: 0 lights, 1 servos
-    3       found PCA9685 boards, bit 0 = 0x40, bit 1 = 0x41 (read only)
+    3       found I2C chips, bit 0/1 = PCA9685 0x40/0x41, bit 2/3 = MCP23017 0x20/0x21 (read only)
     4       number of slots (read only)
     5       version of the configuration (read only)
     6       slot of the last error, 255 = none (read only)
@@ -60,6 +63,9 @@
 #define UNI_REG_CAPS 256
 #define UNI_PCA_IO 100          //first IO of the PCA9685 at 0x40, 116 = 0x41
 #define UNI_PCA_BOARDS 2
+#define UNI_MCP_IO 132          //first IO of the MCP23017 at 0x20, 148 = 0x21
+#define UNI_MCP_CHIPS 2
+#define UNI_CHIPS (UNI_PCA_BOARDS + UNI_MCP_CHIPS)     //16 IOs each from UNI_PCA_IO on
 #define UNI_IO_NONE 255
 #define UNI_VERSION 1
 
@@ -94,7 +100,8 @@ private:
     MobaBus &bus;
     int16_t storage = -1;               //EEPROM of the configuration
     MobaBus_PCA9685 pca[UNI_PCA_BOARDS];
-    uint8_t pcaFound = 0;
+    MobaBus_MCP23017 mcp[UNI_MCP_CHIPS];
+    uint8_t chipsFound = 0;             //register 3
 #ifdef __AVR__
     uint8_t pool[UNI_POOL_SIZE];
 #else

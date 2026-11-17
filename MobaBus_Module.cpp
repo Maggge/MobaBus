@@ -20,6 +20,7 @@
 */
 
 #include "MobaBus_Module.h"
+#include "MobaBus_Log.h"
 
 void MobaBus_Module::init(const __FlashStringHelper *name, MobaDevType type, uint8_t typeID, uint8_t usedChannels){
   _moduleName = name;
@@ -45,16 +46,16 @@ uint16_t MobaBus_Module::sketchAddress(){
 }
 
 uint8_t MobaBus_Module::programmAddress(uint16_t address){
-  Serial.print(F("Set address "));
-  Serial.print(address);
-  Serial.print(F("...."));
+  MOBABUS_SERIAL.print(F("Set address "));
+  MOBABUS_SERIAL.print(address);
+  MOBABUS_SERIAL.print(F("...."));
   if(address == 0) {
-    Serial.println(F("Failed!"));
+    MOBABUS_SERIAL.println(F("Failed!"));
     return 0;
   }
   _address = address;
   _intitialized = true;
-  Serial.println(F("OK!"));
+  MOBABUS_SERIAL.println(F("OK!"));
   return _channels;
 }
 

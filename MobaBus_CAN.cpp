@@ -20,6 +20,7 @@
 */
 
 #include "MobaBus_CAN.h"
+#include "MobaBus_Log.h"
 
 volatile bool MM_CANIntReq = false;
 
@@ -100,8 +101,8 @@ uint32_t MobaBus_CAN::CanAddrAssemble(MobaDevType type, uint16_t target, uint8_t
         addr |= (uint32_t)cmd; 
 
         #ifdef MobaDebug
-            Serial.print("Address: ");
-            Serial.println(addr);
+            MOBABUS_SERIAL.print("Address: ");
+            MOBABUS_SERIAL.println(addr);
         #endif
 
         return addr;
@@ -111,8 +112,8 @@ MobaBus_Meta MobaBus_CAN::CanAddrParse(uint32_t canAddr) {
     MobaBus_Meta temp;
 
     #ifdef MobaDebug
-        Serial.print("Address: ");
-        Serial.println(canAddr);
+        MOBABUS_SERIAL.print("Address: ");
+        MOBABUS_SERIAL.println(canAddr);
     #endif
 
     temp.type = (MobaDevType)((canAddr >> 25) & 0x0F);

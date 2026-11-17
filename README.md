@@ -125,24 +125,30 @@ void setup() {
 
 | Function | IOs | Needs |
 |---|---|---|
-| Digital (on/off) | 1 | output |
+| Digital (on/off) | 1 | output (also a MCP23017 pin) |
 | LED dimmable (`MobaBus_Light`) | 1 | PWM |
 | Candle, fire (`MobaBus_Flicker`) | 1, fire 1-2 | PWM |
-| Flashing light, alternating flasher (`MobaBus_Blink`) | 1 / 2 | output |
-| House (`MobaBus_House`) | 1-8, the first one can be the permanent light, rooms can be TVs | output, PWM for a TV |
+| Flashing light, alternating flasher (`MobaBus_Blink`) | 1 / 2 | output (also a MCP23017 pin) |
+| House (`MobaBus_House`) | 1-8, the first one can be the permanent light, rooms can be TVs | output (also a MCP23017 pin), PWM for a TV |
 | Servo | 1 | pin, or channel of a PCA9685 in servo mode |
-| Sensors (`MobaBus_Sensor`, one feedback module) | 1-8 | input |
+| Sensors (`MobaBus_Sensor`, one feedback module) | 1-8 | input, all on the Nano or all on one MCP23017 |
 
 IOs on an Arduino Nano with CAN module: D3-D9 and A0-A3 (PWM: D3, D5, D6, D9), A6/A7 as inputs only (no pull-up).
 Up to two PCA9685 boards at 0x40 and 0x41 on A4/A5 add 16 channels each. A PCA9685 has one frequency for all channels, so a
 board is either for lights (1 kHz) or for servos (50 Hz), set on the web page. A servo on a Nano pin takes timer 1, D9 and
 D10 have no PWM then.
+Up to two MCP23017 at 0x20 and 0x21 add 16 digital pins each (inputs and outputs, no PWM, GPA7/GPB7 outputs only), shown
+as "MCP1 A0" … "MCP1 B7" on the web page. Both chip types share the I2C bus on A4/A5.
 
 Limits of a Nano: 16 functions, the modules share 640 bytes of RAM (an LED takes 40 bytes, a candle 56, a house 145, a
-sensor module 73), a configuration that does not fit is refused. A function that cannot be built (IO used twice, no PWM, too
+sensor module about 75), a configuration that does not fit is refused. A function that cannot be built (IO used twice, no PWM, too
 many modules) is reported on the web page, the others work. Brightness, times and angles are the CVs of the modules.
 
 The configuration is read and written with `BOARD_READ`/`BOARD_WRITE` and the board id (registers in `MobaBus_Universal.h`).
+
+The sketch fills the flash of a Nano almost completely. The messages of the library on Serial are therefore off on the Nano
+(`-DMOBABUS_LOG=1` switches them on), and `make upload-nano` also switches off the debug output of the mcp_can library
+(29.1 KB of 30 KB). Built in the Arduino IDE it takes 30.3 KB, which still fits.
 
 ## Examples
 
@@ -155,6 +161,7 @@ The configuration is read and written with `BOARD_READ`/`BOARD_WRITE` and the bo
 | `standardIO` | outputs, a double coil turnout and 8 sensors |
 | `house`, `candle`, `crossing` | the light effects on Nano pins |
 | `pca_lights` | all light effects on one PCA9685 |
+| `mcp23017` | 16 more pins on a MCP23017: 8 sensors and lights |
 | `bus_sniffer` | prints every packet on the bus |
 
 ## Light effects
@@ -186,6 +193,27 @@ MobaBus_Flicker candle(MobaBus_LightOutput(lights, 5));
 ```
 
 An Arduino pin drives at most 20 mA, use a transistor or a ULN2803 for more LEDs.
+
+## More pins: MCP23017
+
+`MobaBus_MCP23017` adds 16 digital pins over I2C (A4/A5), address 0x20-0x27 with the pins A0-A2 of the chip, up to 8
+chips on one bus. Pin 0-7 is GPA0-GPA7, pin 8-15 is GPB0-GPB7. Like the PCA9685 driver it writes the registers
+itself, no other library is needed.
+
+```cpp
+MobaBus_MCP23017 mcp(0x20);
+MobaBus_Sensor detectors(mcp, 0, 1, 2, 3, 4, 5, 6, 8, true);    // feedback module, pull-ups, MOBABUS_NO_PIN = unused
+MobaBus_Output street(MobaBus_LightOutput(mcp, 9));             // outputs and light effects on any pin
+MobaBus_Blink beacon(MobaBus_LightOutput(mcp, 11));
+```
+
+- Outputs only switch on and off, the chip has no PWM: dimmed effects become on/off, a light is on from level 128.
+  A pin becomes an output when it is first used.
+- The sensors of one chip share one I2C read every 2 ms, debounced like Arduino pins.
+- `mcp.pinMode()`, `mcp.digitalWrite()` and `mcp.digitalRead()` work like on the Arduino for anything else.
+- Chips made since 2020 can't use GPA7 and GPB7 (pin 7 and 15) as inputs (Microchip datasheet, revision C), use them
+  for outputs.
+- RESET of the chip must be tied to 5V. Each pin drives up to 25 mA, the whole chip up to 125 mA.
 
 ## Modules on the command station
 

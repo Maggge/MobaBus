@@ -10,6 +10,8 @@ FQBN        ?= arduino:avr:mega
 NANO_FQBN   ?= arduino:avr:nano:cpu=atmega328old
 SKETCH      ?= examples/universal
 PORT        ?= /dev/ttyUSB0
+#the debug output of mcp_can takes flash the universal sketch needs on the Nano
+NANO_FLAGS  ?= --build-property "compiler.cpp.extra_flags=-DDEBUG_MODE=0"
 TEST_DIR     = extras/test
 
 .PHONY: help test examples upload-nano
@@ -26,7 +28,7 @@ examples:
 	@for ex in examples/*; do echo "== $$ex"; \
 		$(ARDUINO_CLI) compile --fqbn $(FQBN) --library . $$ex || exit 1; done
 	@echo "== examples/universal (Nano)"
-	@$(ARDUINO_CLI) compile --fqbn $(NANO_FQBN) --library . examples/universal
+	@$(ARDUINO_CLI) compile --fqbn $(NANO_FQBN) $(NANO_FLAGS) --library . examples/universal
 
 upload-nano:
-	$(ARDUINO_CLI) compile --fqbn $(NANO_FQBN) --library . -u -p $(PORT) $(SKETCH)
+	$(ARDUINO_CLI) compile --fqbn $(NANO_FQBN) $(NANO_FLAGS) --library . -u -p $(PORT) $(SKETCH)

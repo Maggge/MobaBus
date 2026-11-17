@@ -36,10 +36,12 @@ public:
     virtual void setChannel(uint8_t channel, uint16_t value, bool inverted) = 0;
     //servo pulse in microseconds, 0 = no signal (drivers that can drive servos)
     virtual void setPulseUs(uint8_t channel, uint16_t us) {}
+    //false for chips that only switch (MCP23017): the outputs are on from level 128
+    virtual bool dimmable() { return true; }
 };
 
 /**
- * Output for lights: an Arduino pin or a channel of a PCA9685 board.
+ * Output for lights: an Arduino pin, a channel of a PCA9685 board or a pin of a MCP23017.
  * Levels are perceived brightness (0..255) and gamma corrected, so dimming and
  * flickering look natural. Unchanged levels are not written again.
  */
@@ -59,7 +61,7 @@ public:
      * @param inverted true if the LED is on when the pin is LOW
      */
     MobaBus_LightOutput(uint8_t pin, bool inverted = false);
-    //channel 0..15 of a PCA9685 board (or another driver), always dimmable
+    //channel 0..15 of a PCA9685 board (dimmable) or pin 0..15 of a MCP23017 (on/off)
     MobaBus_LightOutput(MobaBus_LedDriver &driver, uint8_t channel, bool inverted = false);
 
     void begin();

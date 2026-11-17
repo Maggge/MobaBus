@@ -13,6 +13,7 @@
 #include "MobaBus_Servo.h"
 #include "MobaBus_ServoPCA.h"
 #include "MobaBus_PCA9685.h"
+#include "MobaBus_MCP23017.h"
 #include "MobaBus_House.h"
 #include "MobaBus_Flicker.h"
 #include "MobaBus_Blink.h"
@@ -332,6 +333,55 @@ static void testLightOutputPCA(){
   CHECK(Wire.reg[0x42][0xFE] == 5, "new frequency after setFrequency()");
 }
 
+// MCP23017: registers, outputs over MobaBus_LightOutput, a feedback module on its inputs
+static void testMCP23017(){
+  memset(EEPROM.mem, 0, sizeof(EEPROM.mem));
+  const uint8_t A = 0x21;
+  Wire.present[A] = true;
+  MobaBus_MCP23017 mcp(A), none(0x27);
+  CHECK(mcp.present() && !none.present(), "chip detection");
+  mcp.begin();
+  CHECK(Wire.reg[A][0x0A] == 0 && Wire.r16(A, 0x00) == 0xFFFF, "IOCON bank 0, all pins inputs after begin");
+  mcp.pinMode(3, OUTPUT); mcp.digitalWrite(3, HIGH); mcp.digitalWrite(9, HIGH);
+  CHECK(Wire.r16(A, 0x00) == 0xFFF7 && Wire.r16(A, 0x14) == 0x0208, "pin 3 output and HIGH, pin 9 latched (dir %04x, olat %04x)", Wire.r16(A, 0x00), Wire.r16(A, 0x14));
+  int w = Wire.transmissions; mcp.digitalWrite(3, HIGH);
+  CHECK(Wire.transmissions == w, "unchanged level is not written again");
+  mcp.pinMode(12, INPUT_PULLUP); Wire.reg[A][0x13] = 0x10;
+  CHECK(Wire.r16(A, 0x0C) == 0x1000 && mcp.digitalRead(12) && !mcp.digitalRead(11), "pull-up and digitalRead on port B");
+  mcp.pinMode(12, INPUT); CHECK(Wire.r16(A, 0x0C) == 0, "pull-up off again");
+
+  // outputs: on/off only, a pin becomes an output on its first use
+  MobaBus_LightOutput l(mcp, 5), inv(mcp, 6, true);
+  l.begin(); inv.begin();
+  CHECK(!l.isDimmable() && !(Wire.r16(A, 0x00) & 0x60), "not dimmable, pins 5 and 6 outputs");
+  l.setLevel(200); inv.setLevel(0);
+  CHECK((Wire.r16(A, 0x14) & 0x60) == 0x60, "level 200 = on, inverted off = HIGH");
+  l.setLevel(100); CHECK(!(Wire.r16(A, 0x14) & 0x20), "level 100 = off");
+  { MobaBus mb(1800, MOBABUS_NO_PIN, MOBABUS_NO_PIN); mb.begin();
+    MobaBus_Output o(MobaBus_LightOutput(mcp, 14)); o.setAddress(950); mb.attachModule(&o);
+    uint8_t on[2] = {1, 1}; mb.sendPkg(ACCESSORIE, 950, SET, 2, on); run(mb, 20);
+    CHECK(!(Wire.r16(A, 0x00) & 0x4000) && (Wire.r16(A, 0x14) & 0x4000), "MobaBus_Output on pin 14 switched on");
+    MobaBus_Blink b(MobaBus_LightOutput(mcp, 13), 1000); b.setAddress(951); mb.attachModule(&b);
+    mb.sendPkg(ACCESSORIE, 951, SET, 2, on); int changes = 0; bool last = false;
+    for(int i = 0; i < 200; i++){ run(mb, 10); bool now = Wire.r16(A, 0x14) & 0x2000; if(now != last){ changes++; last = now; } }
+    CHECK(changes >= 3 && changes <= 5, "blink light on the MCP (%d changes in 2 s)", changes); }
+
+  // inputs: two feedback modules share one read of the chip, pin 0 is a pin here
+  struct Capture : FakeBus { uint8_t last[4] = {0xEE, 0xEE, 0xEE, 0xEE};
+    bool Send(MobaDevType t, uint16_t a, uint8_t, MobaCmd c, uint8_t len, uint8_t *d){ if(t == FEEDBACK && c == INFO && len && a < 4) last[a] = d[0]; return true; } } bus;
+  Wire.reg[A][0x12] = 0xFF; Wire.reg[A][0x13] = 0xFF;      //pull-up, all free
+  { MobaBus mb(1800, MOBABUS_NO_PIN, MOBABUS_NO_PIN); mb.begin(); mb.attachInterface(&bus);
+    MobaBus_Sensor s1(mcp, 0, 1, 2, 3, 4, MOBABUS_NO_PIN, MOBABUS_NO_PIN, 8, true);
+    MobaBus_Sensor s2(mcp, 9, 10, 11, MOBABUS_NO_PIN, MOBABUS_NO_PIN, MOBABUS_NO_PIN, MOBABUS_NO_PIN, MOBABUS_NO_PIN, true);
+    s1.setAddress(1); s2.setAddress(2); mb.attachModule(&s1); mb.attachModule(&s2); run(mb, 200);
+    CHECK((Wire.r16(A, 0x0C) & 0x0F1F) == 0x0F1F && (Wire.r16(A, 0x00) & 0x0F1F) == 0x0F1F, "sensor pins are inputs with pull-up (dir %04x, pu %04x)", Wire.r16(A, 0x00), Wire.r16(A, 0x0C));
+    CHECK(bus.last[1] == 0 && bus.last[2] == 0, "all inputs free (%02x %02x)", bus.last[1], bus.last[2]);
+    Wire.reg[A][0x12] = 0xFE; Wire.reg[A][0x13] = 0xFC; run(mb, 200);
+    CHECK(bus.last[1] == 0x81 && bus.last[2] == 0x01, "pin 0 and 8 -> sensor 1 inputs 1 and 8, pin 9 -> sensor 2 input 1 (%02x %02x)", bus.last[1], bus.last[2]);
+    int r = Wire.reads; run(mb, 1000);
+    CHECK(Wire.reads - r <= 100, "one I2C read per loop for both sensors (%d reads in 100 loops)", Wire.reads - r); }
+}
+
 static void testReaddress(){
   memset(EEPROM.mem, 0, sizeof(EEPROM.mem)); pinLevel[PROG] = HIGH;
   const uint16_t st = 500;
@@ -625,6 +675,43 @@ static void testUniversal(){
   CHECK(!mb.module(1)->initialized(), "slot without address waits");
 }
 
+// universal board with a MCP23017 at 0x20
+static void testUniversalMCP(){
+  memset(EEPROM.mem, 0xFF, sizeof(EEPROM.mem)); memset(Wire.present, 0, sizeof(Wire.present));
+  MobaBus mb(0); FakeBus bus; uniBus = &bus; uniMb = &mb;
+  mb.begin(); mb.attachInterface(&bus);
+  Wire.present[0x20] = true; Wire.reg[0x20][0x12] = 0xFF; Wire.reg[0x20][0x13] = 0xFF;
+  MobaBus_Universal uni(mb); uni.begin();
+  uint16_t id = mb.getBoardID(); MobaBus_Packet *r; uint8_t on[2] = {1, 1};
+  // MCP23017 at 0x20: digital output, sensor and house on its pins, no PWM
+  uniSlot(5, UNI_DIGITAL, {UNI_MCP_IO + 9}, 1030);
+  uniSlot(6, UNI_SENSOR, {UNI_MCP_IO + 0, UNI_MCP_IO + 1, UNI_MCP_IO + 8}, 5);
+  uniSlot(7, UNI_HOUSE, {UNI_MCP_IO + 10, UNI_MCP_IO + 15}, 1031);
+  r = uniTake(); CHECK(r && r->data[4] == BOARD_OK && mb.usedSlots() == 3, "modules on the MCP23017 (status %d slot %d)", r ? r->data[4] : -1, r ? r->data[6] : -1);
+  r = boardCmd(BOARD_READ, id, 3, {1}); CHECK(r && r->data[5] == 0x04, "register 3: MCP 0x20 found (%02x)", r ? r->data[5] : -1);
+  CHECK(uni.capabilities(UNI_MCP_IO) == (UNI_CAP_IN | UNI_CAP_OUT) && uni.capabilities(UNI_MCP_IO + 7) == UNI_CAP_OUT &&
+        uni.capabilities(UNI_MCP_IO + 15) == UNI_CAP_OUT && uni.capabilities(UNI_MCP_IO + 16) == 0, "MCP pins: digital, GPA7/GPB7 outputs only, 0x21 missing");
+  mb.sendPkg(ACCESSORIE, 1030, SET, 2, on); run(mb, 20);
+  CHECK(!(Wire.r16(0x20, 0x00) & 0x0200) && (Wire.r16(0x20, 0x14) & 0x0200), "digital output on GPB1 on");
+  CHECK((Wire.r16(0x20, 0x0C) & 0x0103) == 0x0103, "sensor pins with pull-up");
+  bus.tx.clear(); Wire.reg[0x20][0x13] = 0xFE; run(mb, 200);
+  bool fb = false; for(auto &t: bus.tx) if(t.meta.type == FEEDBACK && t.meta.cmd == INFO && t.meta.address == 5 && t.data[0] == 0x04) fb = true;
+  CHECK(fb, "GPB0 = input 3 of feedback module 5");
+  Wire.reg[0x20][0x13] = 0xFF;
+  uniSlot(8, UNI_LED, {UNI_MCP_IO + 11}, 1032);
+  r = uniTake(); CHECK(r && r->data[4] == BOARD_IO_UNSUITED && r->data[6] == 8, "no dimmed LED on the MCP");
+  uniSlot(8, UNI_SENSOR, {UNI_MCP_IO + 7}, 6);
+  r = uniTake(); CHECK(r && r->data[4] == BOARD_IO_UNSUITED, "GPA7 is no input");
+  uniSlot(8, UNI_SENSOR, {7, UNI_MCP_IO + 2}, 6);
+  r = uniTake(); CHECK(r && r->data[4] == BOARD_IO_UNSUITED, "a sensor on Nano and MCP pins at once is refused");
+  uniSlot(8, UNI_DIGITAL, {UNI_MCP_IO + 9}, 1032);
+  r = uniTake(); CHECK(r && r->data[4] == BOARD_IO_TWICE, "MCP pin used twice");
+  for(int s = 5; s < 9; s++) uniSlot(s, UNI_NONE, {}, 0);
+  r = uniTake(); CHECK(r && r->data[4] == BOARD_OK && Wire.r16(0x20, 0x00) == 0xFFFF && Wire.r16(0x20, 0x0C) == 0 && Wire.r16(0x20, 0x14) == 0,
+    "MCP back to inputs without pull-up after the modules are gone");
+
+}
+
 // two boards with the same board id: both see the other one and take new ids
 struct LinkBus : MobaBus_Interface {
   std::deque<MobaBus_Packet> rx; LinkBus *peer = NULL; std::vector<MobaBus_Packet> tx;
@@ -751,12 +838,14 @@ int main(){
   testBrightness();
   testInvert();
   testLightOutputPCA();
+  testMCP23017();
   testReaddress();
   testUart();
   testCan();
   testConfig();
   testLight();
   testUniversal();
+  testUniversalMCP();
   testBoardCollision();
 
   printf("%s (%d failures)\n", fails ? "FAILED" : "all MobaBus tests passed", fails);
