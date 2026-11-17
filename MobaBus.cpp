@@ -341,15 +341,33 @@ void MobaBus::startDiscoverAnswer(MobaDevType type){
 }
 
 void MobaBus::answerDiscover(MobaDevType type){
-    //a universal board also answers when no module is configured yet
-    if(board != NULL && type == ALL) board->announceBoard();
-    //every module answers, also the ones without address (address 0)
-    for(uint8_t i = 0; i < MAX_MODULES; i++){
-        MobaBus_Module *m = modules[i];
-        if(m == NULL) continue;
-        if(type != ALL && type != m->getModuleType()) continue;
-        announce(i);
+    discoverType = type;
+    announceNext = 0;
+    announceAt = millis() - MOBABUS_ANNOUNCE_GAP;
+}
+
+void MobaBus::announceAll(){
+    answerDiscover(ALL);
+}
+
+void MobaBus::announceStep(){
+    while(announceNext <= MAX_MODULES){
+        uint8_t n = announceNext++;
+        if(n == 0){
+            //a universal board also answers when no module is configured yet
+            if(board == NULL || discoverType != ALL) continue;
+            board->announceBoard();
+        }
+        else{
+            //every module answers, also the ones without address (address 0)
+            MobaBus_Module *m = modules[n - 1];
+            if(m == NULL || (discoverType != ALL && discoverType != m->getModuleType())) continue;
+            announce(n - 1);
+        }
+        announceAt = millis();
+        return;
     }
+    announceNext = 255;
     idChanged = false;
 }
 
@@ -466,6 +484,7 @@ bool MobaBus::loop(MobaBus_Packet *pkg){
         discoverPending = false;
         answerDiscover(discoverType);
     }
+    if(announceNext != 255 && millis() - announceAt >= MOBABUS_ANNOUNCE_GAP) announceStep();
     for(int i = 0; i < MAX_MODULES; i++){
         if(modules[i] != NULL && modules[i]->initialized()){
             modules[i]->loop();

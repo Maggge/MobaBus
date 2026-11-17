@@ -435,10 +435,5 @@ void MobaBus_Universal::boardPkg(MobaBus_Packet *pkg){
     }
     out[4] = st;
     bus.sendPkg(ALL, 0, BOARD_INFO, len, out);
-    if(taken){
-        announceBoard();
-        for(uint8_t s = 0; s < UNI_SLOTS; s++){
-            if(bus.module(s) != NULL) bus.announce(s);
-        }
-    }
+    if(taken) bus.announceAll();
 }

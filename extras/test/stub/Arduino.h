@@ -30,7 +30,8 @@ inline bool pinOk(int p){ if(p < 0 || p >= 100){ badPin++; return false; } retur
 inline int digitalRead(int p){ return pinOk(p) ? pinLevel[p] : 0; }
 inline void digitalWrite(int p, int v){ if(pinOk(p)){ pinLevel[p] = v; pinWrites[p]++; } }
 inline void analogWrite(int p, int v){ pinPwm[p] = v; pwmWrites[p]++; pinLevel[p] = v > 127; }
-inline int analogRead(int){ return 512; }
+//noise in the lowest bits like a real ADC: boards that make a new id at the same moment differ
+inline int analogRead(int){ static unsigned n = 0; return 512 + (++n * 7919 % 5) - 2; }
 inline void pinMode(int p, int){ pinOk(p); }
 inline bool digitalPinHasPWM(int p){ return p == 3 || p == 5 || p == 6 || p == 9 || p == 10 || p == 11 || p == 44 || p == 45 || p == 46; }
 inline int digitalPinToInterrupt(int p){ return p == 2 ? 0 : p == 3 ? 1 : NOT_AN_INTERRUPT; }

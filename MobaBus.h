@@ -44,6 +44,12 @@
 #define MOBABUS_LOCAL MAX_BUS_INTERFACES
 
 //received and local packets wait here until loop() hands them out, one per call
+//gap between the announces of a board: the command station passes each one on (MobaStation:
+//~1.3 ms to the ESP), a burst overflows the two receive buffers of its MCP2515
+#ifndef MOBABUS_ANNOUNCE_GAP
+#define MOBABUS_ANNOUNCE_GAP 4
+#endif
+
 #ifndef MOBABUS_QUEUE_SIZE
 #define MOBABUS_QUEUE_SIZE 8
 #endif
@@ -89,8 +95,12 @@ private:
     MobaDevType discoverType = ALL;
     uint32_t discoverStart = 0;
     uint8_t discoverDelay = 0;
+    //the announces go out one by one: 0 = board, 1..MAX_MODULES = module - 1, 255 = done
+    uint8_t announceNext = 255;
+    uint32_t announceAt = 0;
     void startDiscoverAnswer(MobaDevType type);
     void answerDiscover(MobaDevType type);
+    void announceStep();
 
     MobaBus_Packet queue[MOBABUS_QUEUE_SIZE];
     uint8_t queueHead = 0;
@@ -212,6 +222,8 @@ public:
 
     //announce module n: type id, channels, slot, version, board id, flags
     void announce(uint8_t id);
+    //board and all modules announce themselves, one packet every MOBABUS_ANNOUNCE_GAP ms
+    void announceAll();
 
     /**
      * Random id of this board, made at the first start and kept in the EEPROM
