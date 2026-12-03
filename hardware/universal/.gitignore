@@ -1,0 +1,17 @@
+_autosave-*
+*-backups/
+~*.lck
+fp-info-cache
+__pycache__/
+*.kicad_prl
+*.net
+erc.rpt
+drc.rpt
+drc_all.rpt
+freerouting.log
+runs/
+runs.log
+universal.dsn
+universal.ses
+fab/gerber/
+.~*.lock

@@ -1,0 +1,9 @@
+Mfr Part Number,Manufacturer,Quantity,Designators,Description,LCSC Part #
+1757242,Phoenix Contact,5,J1,"Versorgung 12-24 V, PhoenixContact_MSTBA_2,5_2-G-5,08_1x02_P5.08mm_Horizontal",C90074
+1844236,Phoenix Contact,10,J2 J3,"Bus 1, PhoenixContact_MC_1,5_4-G-3.5_1x04_P3.50mm_Horizontal",C480590
+613010243121,Wurth Elektronik,5,J7,"Erweiterung, PinSocket_2x05_P2.54mm_Horizontal",C22373931
+DTS-66N,Diptronics,5,SW1,"Ident, SW_PUSH_6mm_H13mm",C2837523
+1757019,Phoenix Contact,5,P1,"plug MSTB 2,5/ 2-ST-5,08 for J1 (supply)",C90073
+1840382,Phoenix Contact,10,P2 P3,"plug MC 1,5/ 4-ST-3,5 for J2/J3 (bus)",C480547
+61304011121,Wurth Elektronik,10,J10-J25 JP1,"pin header 1x40 2.54 mm, cut into 16x 1x3 (J10-J25) and 1x2 (JP1)",C2337
+60900213421,Wurth Elektronik,5,JP1-cap,jumper 2.54 mm for JP1,C100114
