@@ -26,6 +26,7 @@
 #include "MobaBus_LightOutput.h"
 #include "MobaBus_PCA9685.h"
 #include "MobaBus_MCP23017.h"
+#include "MobaBus_BoardIO.h"
 
 /*
   One sketch for every board: which function hangs on which IO is configured over the bus
@@ -34,6 +35,7 @@
   of a sketch: accessory or feedback address, CVs, state.
 
   IOs: Arduino pin number (Nano: D3-D9, A0-A3 = 14-17, A6/A7 = 20/21 inputs only),
+       on the universal board (STM32) IO 1-16 of the headers, all with PWM, input and servo,
        channel n of the PCA9685 at 0x40 = 100 + n, at 0x41 = 116 + n,
        pin n of the MCP23017 at 0x20 = 132 + n, at 0x21 = 148 + n (n 0-7 = GPA0-7, 8-15 = GPB0-7).
   A PCA9685 runs either for lights (1 kHz) or for servos (50 Hz), see register 1/2.
@@ -48,6 +50,9 @@
     5       version of the configuration (read only)
     6       slot of the last error, 255 = none (read only)
     7       free RAM of the module pool in % (read only)
+    8       hardware (read only): 0 = Arduino pins (Nano), 1 = universal board with IO 1-16
+    9       identify: write n = the Status LED blinks for n seconds (0 = stop), read = seconds
+            left; universal board only
     16 + slot * 13 + n   slot configuration:
             n = 0 function (MobaUniFunction), 1..8 IOs (255 = none), 9 parameter 1,
             10 parameter 2, 11/12 address low/high
@@ -68,11 +73,18 @@
 #define UNI_CHIPS (UNI_PCA_BOARDS + UNI_MCP_CHIPS)     //16 IOs each from UNI_PCA_IO on
 #define UNI_IO_NONE 255
 #define UNI_VERSION 1
+#define UNI_HW_ARDUINO 0
+#define UNI_HW_BOARD 1          //universal board, IO 1-16
 
 #ifndef UNI_POOL_SIZE
+#if MOBABUS_UNIVERSAL_BOARD
+//RAM for 16 modules of any kind
+#define UNI_POOL_SIZE 8192
+#else
 //RAM for the modules: 16 LEDs (40 bytes each) or 2 houses (145) + 6 candles (56),
 //output 33, flashing light 53, servo 46, sensor 73 bytes on a Nano
 #define UNI_POOL_SIZE 640
+#endif
 #endif
 
 #define UNI_CAP_IN      0x01
@@ -113,6 +125,19 @@ private:
     uint32_t reserved = 0;              //pins of the sketch (CAN, I2C, serial)
     uint8_t status = BOARD_OK;
     uint8_t errorSlot = 255;
+#if MOBABUS_UNIVERSAL_BOARD
+    MobaBus_BoardIO boardIO;
+    uint32_t identUntil = 0;            //millis() until the Status LED blinks for identify
+    bool identifying = false;
+    bool ledOn = false;
+    bool buttonDown = false;            //debounced Ident button
+    bool buttonRaw = false;
+    uint32_t buttonChange = 0;
+    uint32_t buttonSince = 0;
+    bool identFlag = false;             //send MOBABUS_BOARD_IDENT with the next announce
+    void led(bool on);
+    void factoryReset();
+#endif
 
     uint8_t slotByte(uint8_t slot, uint8_t n) __attribute__((noinline));
     uint8_t ioCount(uint8_t slot);
@@ -140,6 +165,8 @@ public:
 
     void announceBoard() override;
     void boardPkg(MobaBus_Packet *pkg) override;
+    //universal board: Status LED and Ident button
+    void boardLoop() override;
 };
 
 #endif

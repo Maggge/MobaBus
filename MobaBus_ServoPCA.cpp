@@ -109,7 +109,7 @@ void MobaBus_ServoPCA::setAngles(uint8_t channel, uint8_t angle0, uint8_t angle1
 void MobaBus_ServoPCA::processPkg(MobaBus_Packet *pkg){
     uint8_t ch = pkg->meta.address - address();
     if(ch >= PCA_SERVOS) return;
-    if(pkg->meta.cmd == SET){
+    if(pkg->meta.cmd == MOBA_SET){
         if(pkg->len < 2) return;
         setTurnout(ch, pkg->data[0], pkg->data[1]);
     }

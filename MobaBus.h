@@ -24,14 +24,18 @@
 #define __MobaBus__
 
 #include <Arduino.h>
+#include "MobaBus_Hardware.h"
+#if !MOBABUS_UNIVERSAL_BOARD
 #include <avr/wdt.h>
+#endif
 
-#include <EEPROM.h>	
+#include "MobaBus_Storage.h"
 
 #include "MobaBus_Protocol.h"
 
 #include "MobaBus_Interface.h"
 #include "MobaBus_CAN.h"
+#include "MobaBus_FDCAN.h"
 
 #include "MobaBus_Module.h"
 
@@ -70,6 +74,8 @@ class MobaBus_Board{
 public:
     virtual void announceBoard() = 0;
     virtual void boardPkg(MobaBus_Packet *pkg) = 0;
+    //called by every MobaBus::loop() (LEDs, buttons of the board)
+    virtual void boardLoop() {}
 };
 
 class MobaBus{
@@ -248,8 +254,8 @@ public:
      * @return number of interfaces the packet could not be sent on, 255 = invalid packet
      */
     uint8_t sendPkg(MobaBus_Packet *pkg);
-    uint8_t sendPkg(MobaDevType type, uint16_t	addr, MobaCmd cmd, uint8_t len, uint8_t *data, char skip = -1);
-    uint8_t sendPkg(MobaDevType type, uint16_t	addr, uint8_t port, MobaCmd cmd, uint8_t len, uint8_t *data, char skip = -1);
+    uint8_t sendPkg(MobaDevType type, uint16_t	addr, MobaCmd cmd, uint8_t len, uint8_t *data, int8_t skip = -1);
+    uint8_t sendPkg(MobaDevType type, uint16_t	addr, uint8_t port, MobaCmd cmd, uint8_t len, uint8_t *data, int8_t skip = -1);
 
     void processPkg(MobaBus_Packet *pkg);
 

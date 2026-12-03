@@ -23,6 +23,7 @@
 #define __MobaProtocol__
 
 #include <Arduino.h>
+#include "MobaBus_Hardware.h"
 
 /**
  * Fast pin read for pins that are read in every loop (programming button, CAN interrupt):
@@ -50,7 +51,11 @@ enum MobaDevType{
 
 enum MobaCmd{
     GET         = 0x01,
-    SET         = 0x02,
+    //the STM32 HAL has a global SET (FlagStatus), so the library says MOBA_SET
+    MOBA_SET    = 0x02,
+#if !defined(ARDUINO_ARCH_STM32)
+    SET         = MOBA_SET,     //the old name, not on the STM32 (there SET is 1 = GET)
+#endif
     INFO        = 0x03,
     //configuration variables (CVs) of a module, data: CV high, CV low (CV1 = 1), value
     CONFIG_WRITE = 0x04,
@@ -79,6 +84,7 @@ enum MobaCmd{
 #define MOBABUS_ANNOUNCE_NEW_ID         0x04    //the board id was used twice, the board took a new one
 //flags of BOARD_ANNOUNCE (last byte)
 #define MOBABUS_BOARD_NEW_ID            0x01
+#define MOBABUS_BOARD_IDENT             0x02    //the Ident button of the board was pressed
 
 enum MobaBoardStatus{
     BOARD_OK          = 0,
@@ -118,12 +124,32 @@ struct MobaBus_Packet
 {
     MobaBus_Meta meta;
 
-    char busId = -1;
+    int8_t busId = -1;      //char is unsigned on ARM
 
     uint8_t len = 0;
 
     uint8_t data[8];
 };
+
+/**
+ * 29 bit CAN id of a packet: type (4 bits), target (14), port (7), cmd (4)
+ * @return false if a field is out of range
+ */
+inline bool MobaBus_canId(MobaDevType type, uint16_t target, uint8_t port, MobaCmd cmd, uint32_t &id){
+    if((uint32_t)type > 0x0F || target > 0x3FFF || port > 0x7F || (uint32_t)cmd > 0x0F) return false;
+    id = ((uint32_t)type << 25) | ((uint32_t)target << 11) | ((uint32_t)port << 4) | (uint32_t)cmd;
+    return true;
+}
+
+inline MobaBus_Meta MobaBus_canMeta(uint32_t id){
+    MobaBus_Meta m;
+    m.type = (MobaDevType)((id >> 25) & 0x0F);
+    m.address = (id >> 11) & 0x3FFF;
+    m.port = (id >> 4) & 0x7F;
+    m.cmd = (MobaCmd)(id & 0x0F);
+    return m;
+}
+
 
 
 #endif

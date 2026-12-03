@@ -20,6 +20,7 @@
 */
 
 #include "MobaBus_LightOutput.h"
+#include "MobaBus_BoardIO.h"
 
 MobaBus_LightOutput::MobaBus_LightOutput(){
 }
@@ -96,9 +97,14 @@ void MobaBus_seedRandom(){
     if(seeded) return;
     seeded = true;
     uint32_t seed = micros();
+#if MOBABUS_UNIVERSAL_BOARD
+    //analogRead() would take IO 1.. of the board away from its function
+    seed ^= MobaBus_chipId() ^ SysTick->VAL;
+#else
     //the lowest bits of open or busy analog inputs are noise
     for(uint8_t i = 0; i < 8; i++){
         seed = (seed << 3) ^ analogRead(A0 + i) ^ micros();
     }
+#endif
     randomSeed(seed);
 }

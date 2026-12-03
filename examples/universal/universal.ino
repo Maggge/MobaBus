@@ -14,6 +14,10 @@
   alternating flasher (level crossing), house with rooms and TV, servo, sensors
   (feedback module with up to 8 inputs).
 
+  MobaBus universal board (hardware/universal, STM32G0B1): IO 1-16 on the headers, all with
+  PWM (LEDs from +5 V to the IO), input and servo; PCA9685/MCP23017 at the expansion connector.
+  Board "Generic STM32G0B1CBTx" with USB CDC, see "make universal-board" in the Makefile.
+
   The CAN speed must be the same on all modules and MobaStation (default 125 kbit/s).
 */
 #include <Arduino.h>
@@ -25,11 +29,19 @@
 //the button is not linked)
 MobaBus mobaBus(0);
 
+#if MOBABUS_UNIVERSAL_BOARD
+MobaBus_FDCAN can(125000, MOBABUS_PIN_LED_CAN);
+#else
 MobaBus_CAN can(10, CAN_125KBPS, MCP_8MHZ, 2);
+#endif
 
 MobaBus_Universal board(mobaBus);
 
 void setup() {
+#if MOBABUS_UNIVERSAL_BOARD
+  //log over USB (serial monitor), the board does not wait for it
+  Serial.begin(115200);
+#endif
   mobaBus.begin();
   mobaBus.attachInterface(&can);
   board.begin();

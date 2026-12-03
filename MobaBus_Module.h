@@ -23,7 +23,7 @@
 #define __MOBA_BUS_MODULE__
 
 #include <Arduino.h>
-#include <EEPROM.h>
+#include "MobaBus_Storage.h"
 
 #include "MobaBus_Protocol.h"
 

@@ -23,6 +23,7 @@
 #include "MobaBus.h"
 #include "MobaBus_Log.h"
 #include "MobaBus_LightOutput.h"
+#include "MobaBus_BoardIO.h"
 
 #ifdef __AVR__
 extern char __heap_start;   //end of the variables, the RAM above is never written before the stack grows there
@@ -227,11 +228,11 @@ bool MobaBus::dettachModule(MobaBus_Module *module){
             int16_t a = getEEPROMAddress(i);
             if(a >= 0){
                 for(uint16_t e = a; e < (uint16_t)a + MODULE_MAX_CONFIG_SIZE; e++){
-                    EEPROM.update(e, 0);
+                    MOBABUS_STORAGE.update(e, 0);
                 }
                 int16_t c = getCVAddress(i);
                 for(uint16_t e = c; e < (uint16_t)c + MODULE_CV_SIZE; e++){
-                    EEPROM.update(e, 0);
+                    MOBABUS_STORAGE.update(e, 0);
                 }
             }
             modules[i] = NULL;
@@ -280,26 +281,31 @@ void MobaBus::announce(uint8_t id){
 
 void MobaBus::loadBoardID(){
     int16_t a = eepromStart + MOBABUS_EEPROM_SIZE - 2;
-    if(useEEPROM) EEPROM.get(a, boardID);
+    if(useEEPROM) MOBABUS_STORAGE.get(a, boardID);
     if(boardID != 0 && boardID != 0xFFFF) return;
     boardID = makeBoardID(0);
-    if(useEEPROM) EEPROM.put(a, boardID);
+    if(useEEPROM) MOBABUS_STORAGE.put(a, boardID);
 }
 
 uint16_t MobaBus::makeBoardID(uint16_t old){
     //boards with the same sketch start the same way: micros() is nearly equal and wired
     //analog inputs read constant values, so random() alone made the same id on two boards
     uint32_t h = micros() ^ ((uint32_t)old << 16);
-#ifdef __AVR__
+#if MOBABUS_UNIVERSAL_BOARD
+    //the unique id of the chip; no analogRead(): A0.. are IOs of the board
+    h ^= MobaBus_chipId() ^ SysTick->VAL;
+#elif defined(__AVR__)
     //the RAM content after power on is different on every chip
     char top;
     for(uint8_t *p = (uint8_t *)&__heap_start; p < (uint8_t *)&__heap_start + 256 && p < (uint8_t *)&top - 64; p++){
         h = h * 33 ^ *p;
     }
 #endif
+#if !MOBABUS_UNIVERSAL_BOARD
     for(uint8_t i = 0; i < 8; i++){
         h = h * 33 ^ analogRead(A0 + i) ^ micros();
     }
+#endif
     uint16_t id;
     do{
         id = h ^ (h >> 16);
@@ -319,7 +325,7 @@ void MobaBus::checkBoardID(MobaBus_Packet *pkg){
     else return;
     if(other != boardID) return;
     boardID = makeBoardID(boardID);
-    if(useEEPROM) EEPROM.put(eepromStart + MOBABUS_EEPROM_SIZE - 2, boardID);
+    if(useEEPROM) MOBABUS_STORAGE.put(eepromStart + MOBABUS_EEPROM_SIZE - 2, boardID);
     idChanged = true;
     MOBABUS_SERIAL.print(F("Board id used twice, new id "));
     MOBABUS_SERIAL.println(boardID);
@@ -407,11 +413,11 @@ uint8_t MobaBus::sendPkg(MobaBus_Packet *pkg){
     return sendPkg(pkg->meta.type, pkg->meta.address, pkg->meta.port, pkg->meta.cmd, pkg->len, pkg->data, pkg->busId);
 }
 
-uint8_t MobaBus::sendPkg(MobaDevType type, uint16_t addr, MobaCmd cmd, uint8_t len, uint8_t *data, char skip){
+uint8_t MobaBus::sendPkg(MobaDevType type, uint16_t addr, MobaCmd cmd, uint8_t len, uint8_t *data, int8_t skip){
     return sendPkg(type, addr, 0, cmd, len, data, skip);
 }
 
-uint8_t MobaBus::sendPkg(MobaDevType type, uint16_t addr, uint8_t port, MobaCmd cmd, uint8_t len, uint8_t *data, char skip){
+uint8_t MobaBus::sendPkg(MobaDevType type, uint16_t addr, uint8_t port, MobaCmd cmd, uint8_t len, uint8_t *data, int8_t skip){
     if(addr > 0x3FFF || port > 0x7F || len > 8) return 255;
     //number of interfaces the packet could not be sent on, 0 = ok
     //(err *= ... started with 0 and always returned 0)
@@ -462,11 +468,11 @@ void MobaBus::begin(bool routing, void (*firstboot)()){
     loadBoardID();
     if(useEEPROM){
         if(button != NULL) button(this, MOBABUS_BTN_BEGIN, 0, NULL, false);
-        if(EEPROM.read(eepromStart) != 21){
+        if(MOBABUS_STORAGE.read(eepromStart) != 21){
             if(firstboot != NULL){
                 firstboot();
             }
-            EEPROM.update(eepromStart, 21);
+            MOBABUS_STORAGE.update(eepromStart, 21);
         }
         return;
     }
@@ -495,6 +501,8 @@ bool MobaBus::loop(MobaBus_Packet *pkg){
 
     bool received = receive(pkg);
     if(button != NULL) button(this, MOBABUS_BTN_LOOP, 0, pkg, received);
+    if(board != NULL) board->boardLoop();
+    MobaBus_storageLoop();
     return received;
 }
 
@@ -717,7 +725,7 @@ void MobaBus::addressingLoop(MobaBus_Packet *pkg, bool received, uint32_t presse
         progMode = false;
     }
 
-    if(progMode && received && pkg->meta.type == module->getModuleType() && pkg->meta.cmd == SET){
+    if(progMode && received && pkg->meta.type == module->getModuleType() && pkg->meta.cmd == MOBA_SET){
         if(module->programmAddress(pkg->meta.address) > 0){
             module->storeConf(getEEPROMAddress(addressingId));
             module->addressed();
@@ -738,14 +746,19 @@ void MobaBus::reset(){
         //only the MobaBus storage, the EEPROM is shared with the sketch
         //(eg. MobaStation keeps its configuration there)
         uint16_t end = eepromStart + MOBABUS_EEPROM_SIZE;
-        if(end > EEPROM.length()) end = EEPROM.length();
+        if(end > MOBABUS_STORAGE.length()) end = MOBABUS_STORAGE.length();
         for(uint16_t i = eepromStart; i < end; i++){
-            EEPROM.update(i, 0);
+            MOBABUS_STORAGE.update(i, 0);
         }
     }
     setLed(true);
     MOBABUS_SERIAL.println(F("Reboot"));
+    MobaBus_storageFlush();
     delay(1000);
+#if MOBABUS_UNIVERSAL_BOARD
+    NVIC_SystemReset();
+#else
     wdt_enable(WDTO_15MS);
+#endif
     while (true);
 }

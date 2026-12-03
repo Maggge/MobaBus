@@ -156,7 +156,7 @@ void MobaBus_House::addressed(){
 }
 
 void MobaBus_House::processPkg(MobaBus_Packet *pkg){
-    if(pkg->meta.cmd == SET){
+    if(pkg->meta.cmd == MOBA_SET){
         if(pkg->len < 1) return;
         //the deactivate command of a turnout (power 0) carries the same direction
         if((bool)pkg->data[0] != on) setOn(pkg->data[0]);

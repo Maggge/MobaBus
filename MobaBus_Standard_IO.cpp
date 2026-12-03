@@ -180,7 +180,7 @@ void MobaBus_Output::addressed(){
 }
 
 void MobaBus_Output::processPkg(MobaBus_Packet *pkg){
-    if(pkg->meta.cmd == SET){
+    if(pkg->meta.cmd == MOBA_SET){
         if(pkg->len < 1) return;
         setTurnout((bool)pkg->data[0]);
     }
@@ -248,7 +248,7 @@ void MobaBus_Output_2pin::addressed(){
 void MobaBus_Output_2pin::processPkg(MobaBus_Packet *pkg){
     if(!initialized()) return;
     if(pkg->meta.type == getModuleType() && pkg->meta.address == address()){
-        if(pkg->meta.cmd == SET){
+        if(pkg->meta.cmd == MOBA_SET){
             if(pkg->len < 2) return;
             setTurnout((bool)pkg->data[0], (bool)pkg->data[1]);
         }

@@ -31,6 +31,11 @@
 
 #define UNI_MARK 0xB5           //EEPROM of the configuration is initialized
 
+#if MOBABUS_UNIVERSAL_BOARD
+static_assert(MOBABUS_EEPROM_SIZE + 2 + UNI_SLOTS * UNI_SLOT_REGS <= MOBABUS_EEPROM_MIRROR,
+              "the configuration does not fit into the RAM copy of the EEPROM");
+#endif
+
 //per function: abilities every IO needs, lowest and highest number of IOs
 static const uint8_t uniNeed[UNI_FUNCTIONS] PROGMEM = {
     0, UNI_CAP_OUT, UNI_CAP_PWM, UNI_CAP_PWM, UNI_CAP_PWM, UNI_CAP_OUT,
@@ -41,9 +46,11 @@ static const uint8_t uniMaxIO[UNI_FUNCTIONS] PROGMEM = {0, 1, 1, 1, 2, 1, 2, 8, 
 MobaBus_Universal::MobaBus_Universal(MobaBus &bus)
     : bus(bus), pca{MobaBus_PCA9685(0x40, 1000), MobaBus_PCA9685(0x41, 1000)},
       mcp{MobaBus_MCP23017(0x20), MobaBus_MCP23017(0x21)} {
+#if !MOBABUS_UNIVERSAL_BOARD
     //serial, CAN interrupt, SPI of the CAN module (CS 10), I2C of the PCA9685 (A4/A5)
     reserved = (1UL << 0) | (1UL << 1) | (1UL << 2) | (1UL << 10) | (1UL << 11) |
                (1UL << 12) | (1UL << 13) | (1UL << 18) | (1UL << 19);
+#endif
     memset(active, 0, sizeof(active));
 }
 
@@ -57,10 +64,14 @@ uint8_t MobaBus_Universal::capabilities(uint8_t io){
         if(!(chipsFound & (1 << b))) return 0;
         //MCP23017: digital only, GPA7/GPB7 of newer chips are no inputs
         if(io >= UNI_MCP_IO) return ((io - UNI_MCP_IO) & 7) == 7 ? UNI_CAP_OUT : UNI_CAP_IN | UNI_CAP_OUT;
-        if(storage >= 0 && (EEPROM.read(storage + 1) >> b) & 1) return UNI_CAP_SERVO;
+        if(storage >= 0 && (MOBABUS_STORAGE.read(storage + 1) >> b) & 1) return UNI_CAP_SERVO;
         return UNI_CAP_OUT | UNI_CAP_PWM;
     }
     if(io >= 32 || (reserved & (1UL << io))) return 0;
+#if MOBABUS_UNIVERSAL_BOARD
+    if(io >= 1 && io <= MOBABUS_BOARD_IOS) return UNI_CAP_IN | UNI_CAP_OUT | UNI_CAP_PWM | UNI_CAP_SERVO;
+    return 0;
+#endif
     //Arduino Nano (ATmega328P), the host test uses the same pins
     if(io >= 3 && io <= 9){
         uint8_t c = UNI_CAP_IN | UNI_CAP_OUT | UNI_CAP_SERVO;
@@ -74,7 +85,7 @@ uint8_t MobaBus_Universal::capabilities(uint8_t io){
 
 uint8_t MobaBus_Universal::slotByte(uint8_t slot, uint8_t n){
     if(storage < 0) return n >= 1 && n <= UNI_IOS ? UNI_IO_NONE : 0;
-    return EEPROM.read(storage + 2 + slot * UNI_SLOT_REGS + n);
+    return MOBABUS_STORAGE.read(storage + 2 + slot * UNI_SLOT_REGS + n);
 }
 
 uint8_t MobaBus_Universal::ioCount(uint8_t slot){
@@ -104,26 +115,41 @@ MobaBus_LightOutput MobaBus_Universal::output(uint8_t io){
         uint8_t n = io - UNI_PCA_IO;
         return MobaBus_LightOutput(pca[n / 16], n % 16);
     }
+#if MOBABUS_UNIVERSAL_BOARD
+    return MobaBus_LightOutput(boardIO, io - 1);
+#else
     return MobaBus_LightOutput(io);
+#endif
 }
 
 void MobaBus_Universal::initStorage(){
     if(!bus.hasEEPROM()) return;
     storage = bus.getEEPROMStart() + MOBABUS_EEPROM_SIZE;
-    if(EEPROM.read(storage) == UNI_MARK) return;
+    if(MOBABUS_STORAGE.read(storage) == UNI_MARK) return;
     //first start: empty configuration, the slots of an earlier sketch are dropped
-    EEPROM.update(storage + 1, 0);
+    MOBABUS_STORAGE.update(storage + 1, 0);
     for(uint8_t s = 0; s < UNI_SLOTS; s++){
         for(uint8_t n = 0; n < UNI_SLOT_REGS; n++){
-            EEPROM.update(storage + 2 + s * UNI_SLOT_REGS + n, n >= 1 && n <= UNI_IOS ? UNI_IO_NONE : 0);
+            MOBABUS_STORAGE.update(storage + 2 + s * UNI_SLOT_REGS + n, n >= 1 && n <= UNI_IOS ? UNI_IO_NONE : 0);
         }
-        EEPROM.update(bus.getEEPROMAddress(s), 0);
-        EEPROM.update(bus.getCVAddress(s) + MODULE_CV_OWNER, 0);
+        MOBABUS_STORAGE.update(bus.getEEPROMAddress(s), 0);
+        MOBABUS_STORAGE.update(bus.getCVAddress(s) + MODULE_CV_OWNER, 0);
     }
-    EEPROM.update(storage, UNI_MARK);
+    MOBABUS_STORAGE.update(storage, UNI_MARK);
 }
 
 void MobaBus_Universal::begin(){
+#if MOBABUS_UNIVERSAL_BOARD
+    //expansion connector; the default pins of Wire (PA6/PA7) are IO 6 and 7
+    Wire.setSDA(MOBABUS_PIN_SDA);
+    Wire.setSCL(MOBABUS_PIN_SCL);
+    pinMode(MOBABUS_PIN_IDENT, INPUT_PULLUP);
+    digitalWrite(MOBABUS_PIN_LED_STATUS, HIGH);
+    pinMode(MOBABUS_PIN_LED_STATUS, OUTPUT_OPEN_DRAIN);
+    led(true);
+    if(!MOBABUS_STORAGE.present()) MOBABUS_SERIAL.println(F("Universal board: no EEPROM, the configuration is lost at reset"));
+    if(!MobaBus_clockFromCrystal()) MOBABUS_SERIAL.println(F("Universal board: crystal did not start, CAN timing from HSI"));
+#endif
     bus.attachBoard(this);
     initStorage();
     if(storage < 0){
@@ -149,8 +175,12 @@ void MobaBus_Universal::teardown(){
     //outputs off, inputs without pull-up
     for(uint8_t p = 0; p < 32; p++){
         if(pinsUsed & (1UL << p)){
+#if MOBABUS_UNIVERSAL_BOARD
+            boardIO.release(p - 1);
+#else
             digitalWrite(p, LOW);
             pinMode(p, INPUT);
+#endif
         }
     }
     for(uint8_t b = 0; b < UNI_PCA_BOARDS; b++){
@@ -188,8 +218,10 @@ uint8_t MobaBus_Universal::check(uint8_t slot, uint8_t function, uint32_t &pins,
             channels[b] |= bit;
         }
         else{
+#if !MOBABUS_UNIVERSAL_BOARD
             //the Servo library takes timer 1, analogWrite() on 9 and 10 stops working
             if((need & UNI_CAP_PWM) && (io == 9 || io == 10) && !timer1Free) return BOARD_TIMER;
+#endif
             if(pins & (1UL << io)) return BOARD_IO_TWICE;
             pins |= 1UL << io;
         }
@@ -243,7 +275,11 @@ MobaBus_Module *MobaBus_Universal::create(uint8_t slot, uint8_t function){
                 uint8_t c = io[0] - UNI_PCA_IO;
                 return new(p) MobaBus_Servo(pca[c / 16], c % 16, 70, 110, 235, 500);
             }
+#if MOBABUS_UNIVERSAL_BOARD
+            return new(p) MobaBus_Servo(MobaBus_BoardIO::pin(io[0] - 1), 70, 110, 235, 500);
+#else
             return new(p) MobaBus_Servo(io[0], 70, 110, 235, 500);
+#endif
         case UNI_SENSOR:{
             if((p = alloc(sizeof(MobaBus_Sensor))) == NULL) return NULL;
             uint8_t pin[8];
@@ -252,8 +288,14 @@ MobaBus_Module *MobaBus_Universal::create(uint8_t slot, uint8_t function){
                 for(uint8_t i = 0; i < 8; i++) pin[i] = i < n ? io[i] - UNI_MCP_IO - 16 * b : MOBABUS_NO_PIN;
                 return new(p) MobaBus_Sensor(mcp[b], pin[0], pin[1], pin[2], pin[3], pin[4], pin[5], pin[6], pin[7], !(p2 & 1));
             }
+#if MOBABUS_UNIVERSAL_BOARD
+            //read through the IO driver: pin 0 is an IO there, MOBABUS_NO_PIN = unused
+            for(uint8_t i = 0; i < 8; i++) pin[i] = i < n ? io[i] - 1 : MOBABUS_NO_PIN;
+            return new(p) MobaBus_Sensor(boardIO, pin[0], pin[1], pin[2], pin[3], pin[4], pin[5], pin[6], pin[7], !(p2 & 1));
+#else
             for(uint8_t i = 0; i < 8; i++) pin[i] = i < n ? io[i] : 0;
             return new(p) MobaBus_Sensor(pin[0], pin[1], pin[2], pin[3], pin[4], pin[5], pin[6], pin[7], !(p2 & 1));
+#endif
         }
     }
     return NULL;
@@ -264,7 +306,7 @@ uint8_t MobaBus_Universal::rebuild(){
     if(storage < 0) return BOARD_INVALID;
     chipsFound = 0;
     for(uint8_t b = 0; b < UNI_PCA_BOARDS; b++){
-        bool servo = (EEPROM.read(storage + 1) >> b) & 1;
+        bool servo = (MOBABUS_STORAGE.read(storage + 1) >> b) & 1;
         pca[b].setFrequency(servo ? 50 : 1000);
         if(pca[b].present()){
             chipsFound |= 1 << b;
@@ -295,8 +337,8 @@ uint8_t MobaBus_Universal::rebuild(){
         uint8_t f = slotByte(s, 0);
         if(f != active[s]){
             //another function: the state and the CVs of the old one do not fit
-            EEPROM.update(bus.getEEPROMAddress(s), 0);
-            EEPROM.update(bus.getCVAddress(s) + MODULE_CV_OWNER, 0);
+            MOBABUS_STORAGE.update(bus.getEEPROMAddress(s), 0);
+            MOBABUS_STORAGE.update(bus.getCVAddress(s) + MODULE_CV_OWNER, 0);
             active[s] = f;
         }
         if(f == UNI_NONE) continue;
@@ -321,7 +363,7 @@ uint8_t MobaBus_Universal::rebuild(){
         memcpy(channels, c, sizeof(c));
         uint16_t address = slotByte(s, 11) | ((uint16_t)slotByte(s, 12) << 8);
         //without address the module waits, an address of an earlier configuration must not come back
-        if(address == 0) EEPROM.update(bus.getEEPROMAddress(s), 0);
+        if(address == 0) MOBABUS_STORAGE.update(bus.getEEPROMAddress(s), 0);
         m->setAddress(address);
         bus.setConfigurable(s, true);
         bus.attachModule(m, s);
@@ -346,24 +388,42 @@ uint8_t MobaBus_Universal::readReg(uint16_t reg, uint8_t &value){
         case 1:
         case 2:
             if(storage < 0) return BOARD_INVALID;
-            value = (EEPROM.read(storage + 1) >> (reg - 1)) & 1;
+            value = (MOBABUS_STORAGE.read(storage + 1) >> (reg - 1)) & 1;
             return BOARD_OK;
         case 3: value = chipsFound; return BOARD_OK;
         case 4: value = UNI_SLOTS; return BOARD_OK;
         case 5: value = UNI_VERSION; return BOARD_OK;
         case 6: value = errorSlot; return BOARD_OK;
         case 7: value = (uint32_t)(UNI_POOL_SIZE - poolUsed) * 100 / UNI_POOL_SIZE; return BOARD_OK;
+#if MOBABUS_UNIVERSAL_BOARD
+        case 8: value = UNI_HW_BOARD; return BOARD_OK;
+        case 9:{
+            int32_t left = identifying ? (int32_t)(identUntil - millis()) : 0;
+            if(left < 0) left = 0;
+            value = left > 255000 ? 255 : (left + 999) / 1000;
+            return BOARD_OK;
+        }
+#else
+        case 8: value = UNI_HW_ARDUINO; return BOARD_OK;
+#endif
     }
     return BOARD_UNKNOWN;
 }
 
 uint8_t MobaBus_Universal::writeReg(uint16_t reg, uint8_t value){
+#if MOBABUS_UNIVERSAL_BOARD
+    if(reg == 9){
+        identifying = value > 0;
+        identUntil = millis() + (uint32_t)value * 1000;
+        return BOARD_OK;
+    }
+#endif
     if(storage < 0) return BOARD_INVALID;
     if(reg >= UNI_REG_SLOTS && reg < UNI_REG_SLOTS + UNI_SLOTS * UNI_SLOT_REGS){
         uint8_t i = reg - UNI_REG_SLOTS;
         if(i % UNI_SLOT_REGS == 0 && value >= UNI_FUNCTIONS) return BOARD_INVALID;
         //checked when the configuration is taken
-        EEPROM.update(storage + 2 + i, value);
+        MOBABUS_STORAGE.update(storage + 2 + i, value);
         return BOARD_OK;
     }
     switch(reg){
@@ -373,12 +433,12 @@ uint8_t MobaBus_Universal::writeReg(uint16_t reg, uint8_t value){
         case 1:
         case 2:{
             if(value > 1) return BOARD_INVALID;
-            uint8_t m = EEPROM.read(storage + 1);
+            uint8_t m = MOBABUS_STORAGE.read(storage + 1);
             uint8_t bit = 1 << (reg - 1);
-            EEPROM.update(storage + 1, value ? (m | bit) : (m & ~bit));
+            MOBABUS_STORAGE.update(storage + 1, value ? (m | bit) : (m & ~bit));
             return BOARD_OK;
         }
-        case 3: case 4: case 5: case 6: case 7:
+        case 3: case 4: case 5: case 6: case 7: case 8:
             return BOARD_READONLY;
     }
     if(reg >= UNI_REG_CAPS && reg < UNI_REG_CAPS + 256) return BOARD_READONLY;
@@ -394,6 +454,10 @@ void MobaBus_Universal::announceBoard(){
     uint8_t data[8] = {(uint8_t)(id >> 8), (uint8_t)id, UNI_VERSION, bus.usedSlots(), configured, UNI_SLOTS,
                        (uint8_t)((uint32_t)(UNI_POOL_SIZE - poolUsed) * 100 / UNI_POOL_SIZE),
                        (uint8_t)(bus.boardIDChanged() ? MOBABUS_BOARD_NEW_ID : 0)};
+#if MOBABUS_UNIVERSAL_BOARD
+    if(identFlag) data[7] |= MOBABUS_BOARD_IDENT;
+    identFlag = false;
+#endif
     bus.sendPkg(ALL, 0, BOARD_ANNOUNCE, 8, data);
 }
 
@@ -437,3 +501,60 @@ void MobaBus_Universal::boardPkg(MobaBus_Packet *pkg){
     bus.sendPkg(ALL, 0, BOARD_INFO, len, out);
     if(taken) bus.announceAll();
 }
+
+#if MOBABUS_UNIVERSAL_BOARD
+
+#define UNI_IDENT_SHORT_MS   2000       //a press up to this is "show the board"
+#define UNI_IDENT_WARN_MS    5000       //from here the Status LED flickers
+#define UNI_IDENT_RESET_MS  10000       //factory reset
+
+void MobaBus_Universal::led(bool on){
+    if(on == ledOn) return;
+    ledOn = on;
+    digitalWrite(MOBABUS_PIN_LED_STATUS, on ? LOW : HIGH);
+}
+
+void MobaBus_Universal::factoryReset(){
+    MOBABUS_SERIAL.println(F("Ident held 10 s: factory reset"));
+    //the configuration of the board, then the MobaBus storage (addresses, states, CVs, board id)
+    if(storage >= 0) MOBABUS_STORAGE.update(storage, 0);
+    teardown();
+    bus.reset();
+}
+
+void MobaBus_Universal::boardLoop(){
+    uint32_t now = millis();
+    bool raw = digitalRead(MOBABUS_PIN_IDENT) == LOW;
+    if(raw != buttonRaw){
+        buttonRaw = raw;
+        buttonChange = now;
+    }
+    if(raw != buttonDown && now - buttonChange >= 30){
+        buttonDown = raw;
+        if(buttonDown) buttonSince = now;
+        else if(now - buttonSince < UNI_IDENT_SHORT_MS){
+            //show the board in the web interface, the LED blinks as an answer
+            MOBABUS_SERIAL.println(F("Ident"));
+            identFlag = true;
+            announceBoard();
+            identifying = true;
+            identUntil = now + 3000;
+        }
+    }
+    uint32_t held = buttonDown ? now - buttonSince : 0;
+    if(held >= UNI_IDENT_RESET_MS) factoryReset();
+
+    if(identifying && (int32_t)(identUntil - now) <= 0) identifying = false;
+    if(held >= UNI_IDENT_WARN_MS) led((now / 50) & 1);
+    else if(identifying) led((now / 125) & 1);
+    //configuration error or no EEPROM: slow blinking, otherwise on
+    else if(status != BOARD_OK || !MOBABUS_STORAGE.present()) led((now / 500) & 1);
+    else led(true);
+}
+
+#else
+
+void MobaBus_Universal::boardLoop(){
+}
+
+#endif

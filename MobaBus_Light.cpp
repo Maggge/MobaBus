@@ -90,7 +90,7 @@ void MobaBus_Light::addressed(){
 }
 
 void MobaBus_Light::processPkg(MobaBus_Packet *pkg){
-    if(pkg->meta.cmd == SET){
+    if(pkg->meta.cmd == MOBA_SET){
         if(pkg->len < 1) return;
         if((bool)pkg->data[0] != on) setOn(pkg->data[0]);
         report();

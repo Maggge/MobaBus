@@ -68,9 +68,9 @@ uint8_t MobaBus_Module::getModuleTypeID(){
 }
 
 int MobaBus_Module::loadConf(uint16_t eepromAddress){
-    if(EEPROM.read(eepromAddress) == _moduleTypeID){
+    if(MOBABUS_STORAGE.read(eepromAddress) == _moduleTypeID){
         uint16_t addr;
-        EEPROM.get(eepromAddress+1, addr);
+        MOBABUS_STORAGE.get(eepromAddress+1, addr);
         programmAddress(addr);
         return eepromAddress+3;
     }
@@ -78,12 +78,12 @@ int MobaBus_Module::loadConf(uint16_t eepromAddress){
 }
 
 int MobaBus_Module::storeConf(uint16_t eepromAddress){
-    if(EEPROM.read(eepromAddress) != _moduleTypeID){
+    if(MOBABUS_STORAGE.read(eepromAddress) != _moduleTypeID){
         //the slot belonged to another module type, its saved state is not ours
-        EEPROM.update(eepromAddress + 3, 0);
+        MOBABUS_STORAGE.update(eepromAddress + 3, 0);
     }
-    EEPROM.update(eepromAddress, _moduleTypeID);
-    EEPROM.put(eepromAddress+1, _address);
+    MOBABUS_STORAGE.update(eepromAddress, _moduleTypeID);
+    MOBABUS_STORAGE.put(eepromAddress+1, _address);
     return eepromAddress+3;
 }
 
@@ -94,16 +94,16 @@ void MobaBus_Module::setStorage(int16_t eepromAddress){
 void MobaBus_Module::saveState(uint16_t state){
     if(_storage < 0) return;
     //the slot of another module type must not be used for our state
-    if(EEPROM.read(_storage) != _moduleTypeID) EEPROM.update(_storage, _moduleTypeID);
-    EEPROM.update(_storage + 3, MODULE_STATE_MARK);
-    EEPROM.put(_storage + 4, state);     //put() uses update(), unchanged bytes are not written
+    if(MOBABUS_STORAGE.read(_storage) != _moduleTypeID) MOBABUS_STORAGE.update(_storage, _moduleTypeID);
+    MOBABUS_STORAGE.update(_storage + 3, MODULE_STATE_MARK);
+    MOBABUS_STORAGE.put(_storage + 4, state);     //put() uses update(), unchanged bytes are not written
 }
 
 int32_t MobaBus_Module::loadState(){
     if(_storage < 0) return -1;
-    if(EEPROM.read(_storage) != _moduleTypeID || EEPROM.read(_storage + 3) != MODULE_STATE_MARK) return -1;
+    if(MOBABUS_STORAGE.read(_storage) != _moduleTypeID || MOBABUS_STORAGE.read(_storage + 3) != MODULE_STATE_MARK) return -1;
     uint16_t state;
-    EEPROM.get(_storage + 4, state);
+    MOBABUS_STORAGE.get(_storage + 4, state);
     return state;
 }
 
@@ -122,31 +122,31 @@ void MobaBus_Module::setCVStorage(int16_t eepromAddress){
 }
 
 bool MobaBus_Module::cvAreaOwned(){
-    return _cvStorage >= 0 && EEPROM.read(_cvStorage + MODULE_CV_OWNER) == _moduleTypeID;
+    return _cvStorage >= 0 && MOBABUS_STORAGE.read(_cvStorage + MODULE_CV_OWNER) == _moduleTypeID;
 }
 
 void MobaBus_Module::claimCVArea(){
     if(_cvStorage < 0 || cvAreaOwned()) return;
-    EEPROM.put(_cvStorage, (uint16_t)0);
-    EEPROM.update(_cvStorage + 26, 0);
-    EEPROM.update(_cvStorage + MODULE_CV_OWNER, _moduleTypeID);
+    MOBABUS_STORAGE.put(_cvStorage, (uint16_t)0);
+    MOBABUS_STORAGE.update(_cvStorage + 26, 0);
+    MOBABUS_STORAGE.update(_cvStorage + MODULE_CV_OWNER, _moduleTypeID);
 }
 
 uint16_t MobaBus_Module::cvAddress(){
-    if(!cvAreaOwned() || EEPROM.read(_cvStorage + 26) != MODULE_CV_ADDRESS_MARK) return 0;
+    if(!cvAreaOwned() || MOBABUS_STORAGE.read(_cvStorage + 26) != MODULE_CV_ADDRESS_MARK) return 0;
     uint16_t a;
-    EEPROM.get(_cvStorage + 27, a);
+    MOBABUS_STORAGE.get(_cvStorage + 27, a);
     return a;
 }
 
 void MobaBus_Module::loadCVs(){
     if(!cvAreaOwned()) return;
     uint16_t mask;
-    EEPROM.get(_cvStorage, mask);
+    MOBABUS_STORAGE.get(_cvStorage, mask);
     if(mask == 0xFFFF) return;              //erased EEPROM
     for(uint8_t i = 0; i < cvCount() && i < MODULE_MAX_CVS; i++){
         if(mask & (1 << i)){
-            setCV(i, EEPROM.read(_cvStorage + 2 + i));
+            setCV(i, MOBABUS_STORAGE.read(_cvStorage + 2 + i));
         }
     }
 }
@@ -179,8 +179,8 @@ uint8_t MobaBus_Module::writeCV(uint16_t cv, uint8_t value){
             programmAddress(a);
             if(_cvStorage >= 0){
                 claimCVArea();
-                EEPROM.update(_cvStorage + 26, MODULE_CV_ADDRESS_MARK);
-                EEPROM.put(_cvStorage + 27, a);
+                MOBABUS_STORAGE.update(_cvStorage + 26, MODULE_CV_ADDRESS_MARK);
+                MOBABUS_STORAGE.put(_cvStorage + 27, a);
             }
             if(_storage >= 0) storeConf(_storage);
             return CV_OK;
@@ -190,14 +190,14 @@ uint8_t MobaBus_Module::writeCV(uint16_t cv, uint8_t value){
             //back to the sketch: restore the remembered sketch values, forget the CV address
             if(cvAreaOwned()){
                 uint16_t mask;
-                EEPROM.get(_cvStorage, mask);
+                MOBABUS_STORAGE.get(_cvStorage, mask);
                 if(mask != 0xFFFF){
                     for(uint8_t i = 0; i < cvCount() && i < MODULE_MAX_CVS; i++){
-                        if(mask & (1 << i)) setCV(i, EEPROM.read(_cvStorage + 14 + i));
+                        if(mask & (1 << i)) setCV(i, MOBABUS_STORAGE.read(_cvStorage + 14 + i));
                     }
                 }
-                EEPROM.put(_cvStorage, (uint16_t)0);
-                EEPROM.update(_cvStorage + 26, 0);
+                MOBABUS_STORAGE.put(_cvStorage, (uint16_t)0);
+                MOBABUS_STORAGE.update(_cvStorage + 26, 0);
             }
             if(_sketchAddress != 0 && _sketchAddress != _address){
                 programmAddress(_sketchAddress);
@@ -218,15 +218,15 @@ uint8_t MobaBus_Module::writeCV(uint16_t cv, uint8_t value){
     if(_cvStorage >= 0 && i < MODULE_MAX_CVS){
         claimCVArea();
         uint16_t mask;
-        EEPROM.get(_cvStorage, mask);
+        MOBABUS_STORAGE.get(_cvStorage, mask);
         if(mask == 0xFFFF) mask = 0;
         if(!(mask & (1 << i))){
             //first change of this CV: remember the sketch value for CV8 = 8
-            EEPROM.update(_cvStorage + 14 + i, before);
+            MOBABUS_STORAGE.update(_cvStorage + 14 + i, before);
             mask |= (1 << i);
-            EEPROM.put(_cvStorage, mask);
+            MOBABUS_STORAGE.put(_cvStorage, mask);
         }
-        EEPROM.update(_cvStorage + 2 + i, value);
+        MOBABUS_STORAGE.update(_cvStorage + 2 + i, value);
     }
     return CV_OK;
 }

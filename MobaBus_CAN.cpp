@@ -22,6 +22,8 @@
 #include "MobaBus_CAN.h"
 #include "MobaBus_Log.h"
 
+#if !MOBABUS_UNIVERSAL_BOARD
+
 volatile bool MM_CANIntReq = false;
 
 void MM_CANInt() {
@@ -86,40 +88,14 @@ bool MobaBus_CAN::Receive(MobaBus_Packet &pkg) {
 }
 
 uint32_t MobaBus_CAN::CanAddrAssemble(MobaDevType type, uint16_t target, uint8_t port, MobaCmd cmd) {
-        uint32_t addr = 0x80000000;
-
-        if(type > 0x0F) return 0;
-        addr |= ((uint32_t)type << 25);
-
-        if(target > 0x3FFF) return 0;
-        addr |= ((uint32_t)target << 11);
-
-        if(port > 0x7F) return 0;
-        addr |= ((uint32_t)port << 4);
-
-        if(cmd > 0x0F) return 0;
-        addr |= (uint32_t)cmd; 
-
-        #ifdef MobaDebug
-            MOBABUS_SERIAL.print("Address: ");
-            MOBABUS_SERIAL.println(addr);
-        #endif
-
-        return addr;
+    uint32_t id;
+    if(!MobaBus_canId(type, target, port, cmd, id)) return 0;
+    //bit 31 = extended frame for mcp_can
+    return 0x80000000 | id;
 }
 
 MobaBus_Meta MobaBus_CAN::CanAddrParse(uint32_t canAddr) {
-    MobaBus_Meta temp;
-
-    #ifdef MobaDebug
-        MOBABUS_SERIAL.print("Address: ");
-        MOBABUS_SERIAL.println(canAddr);
-    #endif
-
-    temp.type = (MobaDevType)((canAddr >> 25) & 0x0F);
-    temp.address = ((canAddr >> 11) & 0x3FFF);
-    temp.port = ((canAddr >> 4) & 0x7F);
-    temp.cmd = (MobaCmd)((canAddr) & 0x0F);
-
-    return temp;
+    return MobaBus_canMeta(canAddr);
 }
+
+#endif

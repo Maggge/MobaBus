@@ -23,6 +23,10 @@
 #define __MobaBus_CAN__
 
 #include "MobaBus_Interface.h"
+
+//the universal board has its CAN controller in the STM32 (MobaBus_FDCAN)
+#if !MOBABUS_UNIVERSAL_BOARD
+
 #include <mcp_can.h>
 #include <SPI.h>
 
@@ -73,4 +77,5 @@ public:
 
 
 
+#endif
 #endif

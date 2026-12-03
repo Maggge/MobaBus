@@ -222,12 +222,49 @@ So MobaStation can drive modules on its own pins without CAN bus: create them in
 On the Arduino Mega the pins 11-13 belong to the DCC signal, PWM effects work on 2, 5, 6, 7, 44, 45 and 46.
 Three effect modules make the loop of the station about 10 % slower.
 
+## Universal board (STM32)
+
+The universal sketch also runs on the own board in `hardware/universal` (STM32G0B1CBT6, CAN on the chip, EEPROM on the
+board, 16 IOs on servo headers). The library finds it by the board "Generic STM32G0B1CBTx" of
+[STM32duino](https://github.com/stm32duino/Arduino_Core_STM32) and then uses:
+
+- `MobaBus_FDCAN(bitrate, ledPin)` instead of the MCP2515 (`MobaBus_FDCAN can(125000, MOBABUS_PIN_LED_CAN)` in the sketch);
+- the EEPROM AT24C64D, read into the RAM at the start and written in the background (`MobaBus_I2CEEPROM`);
+- IO 1-16 on the web page, each one with PWM, input with pull-up and servo. LEDs go from +5 V over their resistor to the IO,
+  the pin switches to GND (open drain, 12 bit PWM at 1 kHz), so blue and white LEDs go off fully. Contacts go from the IO to GND;
+- the expansion connector for PCA9685 and MCP23017 (I2C1 on PB6/PB7 at 5 V) like A4/A5 on the Nano;
+- the board id from the unique id of the chip;
+- 8 KB of RAM for the modules.
+
+The board itself:
+
+| | |
+|---|---|
+| Status LED | on = running; slow blinking = a function could not be built or no EEPROM; fast = identify (register 9, or after a press of Ident) |
+| CAN LED | flashes on traffic; blinks steadily while the controller is error passive or bus off (alone on the bus, CAN H/L swapped, other speed) |
+| Ident, short press | the board announces itself with the flag `MOBABUS_BOARD_IDENT` |
+| Ident, held 10 s | factory reset: configuration, addresses, CVs and board id are erased, the board restarts (from 5 s on the Status LED flickers) |
+| Ident held at reset | the DFU bootloader of the STM32 starts (USB), for flashing |
+
+Registers 8 (hardware: 0 = Arduino pins, 1 = universal board) and 9 (identify: seconds the Status LED blinks) are new.
+The clock comes from the 8 MHz crystal (exact CAN timing); without it the board runs from the internal oscillator and says so
+on the log. The log goes to USB (serial monitor), so the board must be built with USB support "CDC (generic 'Serial')".
+
+```
+make universal-board   # compile (needs the STM32duino core)
+make upload-dfu        # flash with dfu-util: hold Ident, press Reset, release Ident
+```
+
+An empty chip starts the bootloader by itself. On the STM32 the HAL has a global `SET`, so the command is `MOBA_SET` there
+(`SET` stays as the old name on the other boards).
+
 ## Interfaces
 
 - `MobaBus_CAN(cs, speed, clock, interruptPin)`: MCP2515 module. With the interrupt pin the controller is only read
   when a message waits, 255 = no interrupt pin (polled over SPI). An interface without hardware is not attached.
   The speed must be the same on all modules and on MobaStation (`MOBABUS_CAN_SPEED`, default `CAN_125KBPS`),
   `clock` is the crystal of the module (`MCP_8MHZ` on most cheap boards).
+- `MobaBus_FDCAN(bitrate, ledPin)`: the CAN controller of the universal board (STM32G0B1), see above.
 - `MobaBus_UART(stream)`: text lines `#type,address,port,cmd,len,data...`, read without waiting.
 
 ## Development
@@ -237,6 +274,8 @@ make test        # host test on the PC (g++, no board needed)
 make examples    # compile all examples for the Arduino Mega, the universal sketch also for the Nano
 make upload-nano PORT=/dev/ttyUSB0                       # flash examples/universal to a Nano (old bootloader)
 make upload-nano SKETCH=examples/nano_module             # another sketch
+make universal-board                                     # the universal sketch for the universal board (STM32duino)
+make upload-dfu                                          # flash it over USB (dfu-util)
 ```
 
 Libraries needed:</br>

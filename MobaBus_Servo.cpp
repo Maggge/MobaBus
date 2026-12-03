@@ -107,7 +107,7 @@ void MobaBus_Servo::setAutoPowerOff(uint16_t ms){
 }
 
 void MobaBus_Servo::processPkg(MobaBus_Packet *pkg){
-    if(pkg->meta.cmd == SET){
+    if(pkg->meta.cmd == MOBA_SET){
         if(pkg->len < 2) return;
         setTurnout((bool)pkg->data[0], (bool)pkg->data[1]);
     }
