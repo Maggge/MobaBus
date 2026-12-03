@@ -323,7 +323,9 @@ void MobaBus::checkBoardID(MobaBus_Packet *pkg){
     idChanged = true;
     MOBABUS_SERIAL.print(F("Board id used twice, new id "));
     MOBABUS_SERIAL.println(boardID);
-    //the board and its modules announce themselves again with the new id
+    //the board and its modules announce themselves again with the new id. A round that is still
+    //running stops: its end would clear idChanged before the new round went out
+    announceNext = 255;
     startDiscoverAnswer(ALL);
 }
 
