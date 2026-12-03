@@ -271,8 +271,8 @@ void MobaBus::announce(uint8_t id){
     if(id >= MAX_MODULES || modules[id] == NULL) return;
     MobaBus_Module *m = modules[id];
     uint8_t flags = 0;
-    if(m->sketchAddress() != 0 && !(configurable & (1 << id))) flags |= MOBABUS_ANNOUNCE_SKETCH_ADDRESS;
-    if(configurable & (1 << id)) flags |= MOBABUS_ANNOUNCE_CONFIGURABLE;
+    if(m->sketchAddress() != 0 && !(configurable & ((MobaBus_SlotMask)1 << id))) flags |= MOBABUS_ANNOUNCE_SKETCH_ADDRESS;
+    if(configurable & ((MobaBus_SlotMask)1 << id)) flags |= MOBABUS_ANNOUNCE_CONFIGURABLE;
     if(idChanged) flags |= MOBABUS_ANNOUNCE_NEW_ID;
     uint8_t data[7] = {m->getModuleTypeID(), m->usedChannels(), id, MOBABUS_VERSION,
                        (uint8_t)(boardID >> 8), (uint8_t)boardID, flags};
@@ -389,8 +389,8 @@ void MobaBus::attachBoard(MobaBus_Board *board){
 
 void MobaBus::setConfigurable(uint8_t id, bool on){
     if(id >= MAX_MODULES) return;
-    if(on) configurable |= (1 << id);
-    else configurable &= ~(1 << id);
+    if(on) configurable |= ((MobaBus_SlotMask)1 << id);
+    else configurable &= ~((MobaBus_SlotMask)1 << id);
 }
 
 uint8_t MobaBus::usedSlots(){

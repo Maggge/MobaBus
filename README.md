@@ -145,6 +145,8 @@ sensor module about 75), a configuration that does not fit is refused. A functio
 many modules) is reported on the web page, the others work. Brightness, times and angles are the CVs of the modules.
 
 The configuration is read and written with `BOARD_READ`/`BOARD_WRITE` and the board id (registers in `MobaBus_Universal.h`).
+Configuration version 2 (register 5) has the abilities of the IOs from register 1024 on instead of 256, so that 32 slots fit;
+the web page of MobaStation reads version and number of slots from the board and handles both.
 
 The sketch fills the flash of a Nano almost completely. The messages of the library on Serial are therefore off on the Nano
 (`-DMOBABUS_LOG=1` switches them on), and `make upload-nano` also switches off the debug output of the mcp_can library
@@ -234,7 +236,11 @@ board, 16 IOs on servo headers). The library finds it by the board "Generic STM3
   the pin switches to GND (open drain, 12 bit PWM at 1 kHz), so blue and white LEDs go off fully. Contacts go from the IO to GND;
 - the expansion connector for PCA9685 and MCP23017 (I2C1 on PB6/PB7 at 5 V) like A4/A5 on the Nano;
 - the board id from the unique id of the chip;
-- 8 KB of RAM for the modules.
+- **32 functions** instead of 16 (16 KB of RAM for the modules). An expansion adds IOs, not functions: 2 x PCA9685 and
+  2 x MCP23017 give up to 64 more IOs, all 32 functions together use them;
+- at most **12 servos directly on IO 1-16** (the Servo library has 12 channels). A configuration with a 13th is refused
+  (status 9, `BOARD_SERVOS`) instead of leaving that servo standing still. More servos go on a PCA9685 in servo mode: two of
+  them give 32 servo channels, e.g. 32 servos on the PCA9685 boards, or 12 on IOs and 20 on a PCA9685.
 
 The board itself:
 
@@ -247,6 +253,8 @@ The board itself:
 | Ident held at reset | the DFU bootloader of the STM32 starts (USB), for flashing |
 
 Registers 8 (hardware: 0 = Arduino pins, 1 = universal board) and 9 (identify: seconds the Status LED blinks) are new.
+The EEPROM layout of the universal board changed with the 32 slots: a board with a configuration of an older firmware starts
+empty once (configuration and board id are made new).
 The clock comes from the 8 MHz crystal (exact CAN timing); without it the board runs from the internal oscillator and says so
 on the log. The log goes to USB (serial monitor), so the board must be built with USB support "CDC (generic 'Serial')".
 

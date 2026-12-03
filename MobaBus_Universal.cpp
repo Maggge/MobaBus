@@ -29,7 +29,8 @@
 #include "MobaBus_Servo.h"
 #include <new>
 
-#define UNI_MARK 0xB5           //EEPROM of the configuration is initialized
+//EEPROM of the configuration is initialized; another value per number of slots, the layout differs
+#define UNI_MARK (UNI_SLOTS == 16 ? 0xB5 : 0xB6)
 
 #if MOBABUS_UNIVERSAL_BOARD
 static_assert(MOBABUS_EEPROM_SIZE + 2 + UNI_SLOTS * UNI_SLOT_REGS <= MOBABUS_EEPROM_MIRROR,
@@ -332,6 +333,9 @@ uint8_t MobaBus_Universal::rebuild(){
     status = BOARD_OK;
     errorSlot = 255;
     uint32_t pins = 0;
+#if MOBABUS_UNIVERSAL_BOARD
+    uint8_t pinServos = 0;
+#endif
     uint16_t channels[UNI_CHIPS] = {0, 0, 0, 0};
     for(uint8_t s = 0; s < UNI_SLOTS; s++){
         uint8_t f = slotByte(s, 0);
@@ -346,6 +350,18 @@ uint8_t MobaBus_Universal::rebuild(){
         uint16_t c[UNI_CHIPS];
         memcpy(c, channels, sizeof(c));
         uint8_t st = check(s, f, p, c, timer1Free);
+#if MOBABUS_UNIVERSAL_BOARD
+        //the Servo library has MAX_SERVOS channels: a servo beyond them would stand still without a word
+        bool pinServo = false;
+        for(uint8_t i = 1; f == UNI_SERVO && i <= UNI_IOS; i++){
+            uint8_t io = slotByte(s, i);
+            if(io != UNI_IO_NONE){
+                pinServo = io < UNI_PCA_IO;
+                break;
+            }
+        }
+        if(st == BOARD_OK && pinServo && pinServos >= MAX_SERVOS) st = BOARD_SERVOS;
+#endif
         MobaBus_Module *m = NULL;
         if(st == BOARD_OK){
             m = create(s, f);
@@ -361,6 +377,9 @@ uint8_t MobaBus_Universal::rebuild(){
         }
         pins = p;
         memcpy(channels, c, sizeof(c));
+#if MOBABUS_UNIVERSAL_BOARD
+        if(pinServo) pinServos++;
+#endif
         uint16_t address = slotByte(s, 11) | ((uint16_t)slotByte(s, 12) << 8);
         //without address the module waits, an address of an earlier configuration must not come back
         if(address == 0) MOBABUS_STORAGE.update(bus.getEEPROMAddress(s), 0);
@@ -379,7 +398,7 @@ uint8_t MobaBus_Universal::readReg(uint16_t reg, uint8_t &value){
     }
     if(reg >= UNI_REG_SLOTS && reg < UNI_REG_SLOTS + UNI_SLOTS * UNI_SLOT_REGS){
         if(storage < 0) return BOARD_INVALID;
-        uint8_t i = reg - UNI_REG_SLOTS;
+        uint16_t i = reg - UNI_REG_SLOTS;
         value = slotByte(i / UNI_SLOT_REGS, i % UNI_SLOT_REGS);
         return BOARD_OK;
     }
@@ -420,7 +439,7 @@ uint8_t MobaBus_Universal::writeReg(uint16_t reg, uint8_t value){
 #endif
     if(storage < 0) return BOARD_INVALID;
     if(reg >= UNI_REG_SLOTS && reg < UNI_REG_SLOTS + UNI_SLOTS * UNI_SLOT_REGS){
-        uint8_t i = reg - UNI_REG_SLOTS;
+        uint16_t i = reg - UNI_REG_SLOTS;
         if(i % UNI_SLOT_REGS == 0 && value >= UNI_FUNCTIONS) return BOARD_INVALID;
         //checked when the configuration is taken
         MOBABUS_STORAGE.update(storage + 2 + i, value);

@@ -41,8 +41,22 @@
 
 #define MAX_BUS_INTERFACES 3
 
-//16 slots: 1 + 16 * 48 bytes of EEPROM, a universal board needs up to 16 modules
+//module slots: 16 on the Arduinos (1 + 16 * 48 bytes of EEPROM), 32 on the universal board
+//(STM32, RAM and EEPROM enough for 32 functions of the universal sketch)
+#ifndef MAX_MODULES
+#if MOBABUS_UNIVERSAL_BOARD
+#define MAX_MODULES 32
+#else
 #define MAX_MODULES 16
+#endif
+#endif
+
+//a bit per module slot (16 bits on a Nano: 32 bit shifts cost flash there)
+#if MAX_MODULES > 16
+typedef uint32_t MobaBus_SlotMask;
+#else
+typedef uint16_t MobaBus_SlotMask;
+#endif
 
 //busId of packets that were sent on this board (they are not routed again)
 #define MOBABUS_LOCAL MAX_BUS_INTERFACES
@@ -88,7 +102,7 @@ private:
 
     uint16_t boardID = 0;
     MobaBus_Board *board = NULL;
-    uint16_t configurable = 0;      //bit n = module n belongs to the board
+    MobaBus_SlotMask configurable = 0;     //bit n = module n belongs to the board
     bool idChanged = false;         //new id after a collision, told with the next announces
     void loadBoardID();
     uint16_t makeBoardID(uint16_t old);

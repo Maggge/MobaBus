@@ -591,12 +591,14 @@ static void testUniversal(){
   CHECK(ann, "BOARD_ANNOUNCE on DISCOVER");
 
   // reading: abilities, slot bytes, unknown register, other board
-  MobaBus_Packet *r = boardCmd(BOARD_READ, id, 256 + 3, {3});
+  MobaBus_Packet *r = boardCmd(BOARD_READ, id, UNI_REG_CAPS + 3, {3});
   CHECK(r && r->data[4] == BOARD_OK && r->len == 8, "read 3 registers");
   CHECK(r && r->data[5] == (UNI_CAP_IN | UNI_CAP_OUT | UNI_CAP_SERVO | UNI_CAP_PWM) && r->data[6] == (UNI_CAP_IN | UNI_CAP_OUT | UNI_CAP_SERVO),
         "D3 has PWM, D4 not");
-  r = boardCmd(BOARD_READ, id, 256 + 10, {1}); CHECK(r && r->data[5] == 0, "CS pin of the CAN module is not offered");
-  r = boardCmd(BOARD_READ, id, 256 + 20, {1}); CHECK(r && r->data[5] == (UNI_CAP_IN | UNI_CAP_ANALOG), "A6 input only");
+  r = boardCmd(BOARD_READ, id, UNI_REG_CAPS + 10, {1}); CHECK(r && r->data[5] == 0, "CS pin of the CAN module is not offered");
+  r = boardCmd(BOARD_READ, id, UNI_REG_CAPS + 20, {1}); CHECK(r && r->data[5] == (UNI_CAP_IN | UNI_CAP_ANALOG), "A6 input only");
+  r = boardCmd(BOARD_READ, id, 4, {2}); CHECK(r && r->data[5] == 16 && r->data[6] == 2, "16 slots, configuration version 2");
+  r = boardCmd(BOARD_READ, id, 256 + 3, {1}); CHECK(r && r->data[4] == BOARD_UNKNOWN, "abilities no longer at 256 (version 1)");
   r = boardCmd(BOARD_READ, id, 16, {2}); CHECK(r && r->data[5] == 0 && r->data[6] == 255, "empty slot: no function, no IO");
   r = boardCmd(BOARD_READ, id, 600, {1}); CHECK(r && r->data[4] == BOARD_UNKNOWN, "unknown register");
   CHECK(uniWrite(4, {3}) == BOARD_READONLY && uniWrite(16, {UNI_FUNCTIONS}) == BOARD_INVALID, "read only and invalid writes");

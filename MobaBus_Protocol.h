@@ -96,6 +96,7 @@ enum MobaBoardStatus{
     BOARD_IO_UNSUITED = 6,  //the IO cannot do this (eg. no PWM for a candle)
     BOARD_IO_COUNT    = 7,  //too few or too many IOs for the function
     BOARD_TIMER       = 8,  //servo on a pin: no PWM on pins 9 and 10 (timer 1)
+    BOARD_SERVOS      = 9,  //more servos on pins than the Servo library has (12), use a PCA9685
 };
 
 enum MobaCvStatus{

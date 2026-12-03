@@ -46,40 +46,45 @@
             read = status of the last take (MobaBoardStatus)
     1, 2    mode of the PCA9685 at 0x40 / 0x41: 0 lights, 1 servos
     3       found I2C chips, bit 0/1 = PCA9685 0x40/0x41, bit 2/3 = MCP23017 0x20/0x21 (read only)
-    4       number of slots (read only)
-    5       version of the configuration (read only)
+    4       number of slots (read only): 16 on a Nano, 32 on the universal board
+    5       version of the configuration (read only): 2 = abilities from register 1024 on
+            (version 1 had them from 256, which the slots of 32 functions would overlap)
     6       slot of the last error, 255 = none (read only)
     7       free RAM of the module pool in % (read only)
     8       hardware (read only): 0 = Arduino pins (Nano), 1 = universal board with IO 1-16
     9       identify: write n = the Status LED blinks for n seconds (0 = stop), read = seconds
             left; universal board only
-    16 + slot * 13 + n   slot configuration:
+    16 + slot * 13 + n   slot configuration (slot 0..31: up to register 431):
             n = 0 function (MobaUniFunction), 1..8 IOs (255 = none), 9 parameter 1,
             10 parameter 2, 11/12 address low/high
             house: parameter 1 bit i = IO i is a TV room, parameter 2 bit 0 = IO 1 is the permanent light
             sensor: parameter 2 bit 0 = no pull-up
-    256 + IO    abilities of the IO (UNI_CAP_*, read only), 0 = not usable
+    1024 + IO   abilities of the IO (UNI_CAP_*, read only), 0 = not usable
+
+  Limits: 16 functions on a Nano, 32 on the universal board. Servos on pins of the board: at most
+  12 (the Servo library has 12 channels), a 13th is refused with BOARD_SERVOS; more servos go
+  on a PCA9685 in servo mode (2 boards = 32 servos).
 */
 
 #define UNI_SLOTS MAX_MODULES
 #define UNI_IOS 8
 #define UNI_SLOT_REGS 13
 #define UNI_REG_SLOTS 16
-#define UNI_REG_CAPS 256
+#define UNI_REG_CAPS 1024
 #define UNI_PCA_IO 100          //first IO of the PCA9685 at 0x40, 116 = 0x41
 #define UNI_PCA_BOARDS 2
 #define UNI_MCP_IO 132          //first IO of the MCP23017 at 0x20, 148 = 0x21
 #define UNI_MCP_CHIPS 2
 #define UNI_CHIPS (UNI_PCA_BOARDS + UNI_MCP_CHIPS)     //16 IOs each from UNI_PCA_IO on
 #define UNI_IO_NONE 255
-#define UNI_VERSION 1
+#define UNI_VERSION 2
 #define UNI_HW_ARDUINO 0
 #define UNI_HW_BOARD 1          //universal board, IO 1-16
 
 #ifndef UNI_POOL_SIZE
 #if MOBABUS_UNIVERSAL_BOARD
-//RAM for 16 modules of any kind
-#define UNI_POOL_SIZE 8192
+//RAM for 32 modules of any kind
+#define UNI_POOL_SIZE 16384
 #else
 //RAM for the modules: 16 LEDs (40 bytes each) or 2 houses (145) + 6 candles (56),
 //output 33, flashing light 53, servo 46, sensor 73 bytes on a Nano
