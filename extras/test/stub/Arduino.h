@@ -24,6 +24,8 @@ inline uint32_t millis(){ return fakeMillis; }
 inline uint32_t micros(){ return fakeMillis * 1000; }
 inline void delay(unsigned long ms){ fakeMillis += ms; }
 inline void delayMicroseconds(unsigned int){}
+inline void noInterrupts(){}
+inline void interrupts(){}
 extern int pinLevel[100]; extern int pinWrites[100]; extern int pinPwm[100]; extern int pwmWrites[100];
 extern int badPin;   //access to a pin that does not exist (eg. MOBABUS_NO_PIN)
 inline bool pinOk(int p){ if(p < 0 || p >= 100){ badPin++; return false; } return true; }

@@ -148,7 +148,7 @@ The configuration is read and written with `BOARD_READ`/`BOARD_WRITE` and the bo
 
 The sketch fills the flash of a Nano almost completely. The messages of the library on Serial are therefore off on the Nano
 (`-DMOBABUS_LOG=1` switches them on), and `make upload-nano` also switches off the debug output of the mcp_can library
-(29.1 KB of 30 KB). Built in the Arduino IDE it takes 30.3 KB, which still fits.
+(29.5 KB of 30 KB). Built in the Arduino IDE it takes 30.7 KB, which just fits (58 bytes left).
 
 ## Examples
 

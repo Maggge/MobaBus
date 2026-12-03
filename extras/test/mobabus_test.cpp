@@ -113,7 +113,7 @@ static void testNoPins(){
     CHECK(!rb, "no reset without a button"); }
   { MobaBus mb(800, MOBABUS_NO_PIN, MOBABUS_NO_PIN); mb.begin(); MobaBus_Servo s(32, 70, 110, 200, 100); s.setAddress(730);
     mb.attachModule(&s); uint8_t v = 0; s.readCV(33, v);
-    CHECK(s.servo.writes[0] == 110 && v == 60, "position and CV survive the restart (%d, CV33 = %d)", s.servo.writes[0], v); }
+    CHECK(s.servo->writes[0] == 110 && v == 60, "position and CV survive the restart (%d, CV33 = %d)", s.servo->writes[0], v); }
   CHECK(badPin == 0, "MOBABUS_NO_PIN is never used as a pin (%d accesses)", badPin);
 
   // the CV area belongs to the module type: another module in the slot (changed sketch)
@@ -143,15 +143,15 @@ static void testStateRestore(){
   // servo: never to 0 degrees, starts at the saved position, the deactivate command does not stop it
   memset(EEPROM.mem, 0, sizeof(EEPROM.mem));
   { MobaBus mb(300, PROG, LED); mb.begin(); MobaBus_Servo s(32, 70, 110, 200, 100); s.setAddress(720); mb.attachModule(&s);
-    CHECK(!s.servo.writes.empty() && s.servo.writes[0] == 70, "servo starts at angle0 without saved position (%d)", s.servo.writes.empty() ? -1 : s.servo.writes[0]);
-    bool zero = false; run(mb, 500); for(int a: s.servo.writes) if(a == 0) zero = true;
+    CHECK(!s.servo->writes.empty() && s.servo->writes[0] == 70, "servo starts at angle0 without saved position (%d)", s.servo->writes.empty() ? -1 : s.servo->writes[0]);
+    bool zero = false; run(mb, 500); for(int a: s.servo->writes) if(a == 0) zero = true;
     CHECK(!zero, "servo never runs to 0 degrees");
     s.setTurnout(true, true); s.setTurnout(true, false);    //activate, deactivate right after
     run(mb, 3000);
-    CHECK(s.servo.writes.back() == 110, "deactivate does not stop the move (at %d)", s.servo.writes.back());
-    CHECK(!s.servo.attached(), "signal off after autoPowerOff"); }
+    CHECK(s.servo->writes.back() == 110, "deactivate does not stop the move (at %d)", s.servo->writes.back());
+    CHECK(!s.servo->attached(), "signal off after autoPowerOff"); }
   { MobaBus mb(300, PROG, LED); mb.begin(); MobaBus_Servo s(32, 70, 110, 200, 100); s.setAddress(720); mb.attachModule(&s);
-    CHECK(s.servo.writes[0] == 110, "servo starts at the saved position 1 (%d)", s.servo.writes[0]); }
+    CHECK(s.servo->writes[0] == 110, "servo starts at the saved position 1 (%d)", s.servo->writes[0]); }
 }
 
 static void testServoPCA(){
@@ -476,7 +476,7 @@ static void testConfig(){
     a = cv(mb, ACCESSORIE, 720, CONFIG_WRITE, 34, 100);
     CHECK(a.status == CV_OK && a.value == 100, "write angle1");
     run(mb, 2000);
-    CHECK(s.servo.writes.back() == 100, "servo moved to the new angle (%d)", s.servo.writes.back());
+    CHECK(s.servo->writes.back() == 100, "servo moved to the new angle (%d)", s.servo->writes.back());
     // address change: CV1 is kept until CV9, the answer still has the old address
     a = cv(mb, ACCESSORIE, 710, CONFIG_WRITE, 1, 0xE9);
     CHECK(a.status == CV_OK && o.address() == 710, "CV1 alone does not move the module");
@@ -490,7 +490,7 @@ static void testConfig(){
     MobaBus mb(600, PROG, LED); mb.begin();
     MobaBus_Servo s(32, 70, 110, 200, 100); s.setAddress(720); mb.attachModule(&s);
     MobaBus_Output o(31, false); o.setAddress(710); mb.attachModule(&o);
-    CHECK(s.servo.writes[0] == 100, "servo starts at the CV angle, not the sketch angle (%d)", s.servo.writes[0]);
+    CHECK(s.servo->writes[0] == 100, "servo starts at the CV angle, not the sketch angle (%d)", s.servo->writes[0]);
     CHECK(o.address() == 1001, "CV address wins over the sketch address (%d)", o.address());
     CvAnswer a = cv(mb, ACCESSORIE, 720, CONFIG_WRITE, 8, 8);
     CHECK(a.status == CV_OK, "CV8 = 8");
@@ -657,6 +657,14 @@ static void testUniversal(){
   r = uniTake(); CHECK(r && r->data[4] == BOARD_POOL_FULL, "houses do not fit (status %d)", r ? r->data[4] : -1);
   for(int s = 5; s < 16; s++) uniSlot(s, UNI_NONE, {}, 0);
   r = uniTake(); CHECK(r && r->data[4] == BOARD_OK, "fits again");
+
+  // a servo on a pin keeps working through many configurations: the module gives its Servo object
+  // back (the library never frees one, after 12 there was none left)
+  uniSlot(5, UNI_SERVO, {14}, 1019);
+  for(int i = 0; i < 20; i++) uniTake();
+  MobaBus_Servo *sv = (MobaBus_Servo *)mb.module(5);
+  CHECK(sv && sv->servo && sv->servo->attached() && sv->servo->pin == 14, "servo on a pin after 20 configurations");
+  uniSlot(5, UNI_NONE, {}, 0); uniTake();
 
   // restart: configuration, addresses and CVs survive
   uint8_t cv = 0; mb.module(1)->readCV(33, cv);

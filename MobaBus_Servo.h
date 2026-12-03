@@ -35,7 +35,9 @@
  */
 class MobaBus_Servo : public MobaBus_Module {
 private:
-    Servo servo;
+    //from a pool shared by all servo modules (servoAcquire): the Servo library never frees the
+    //channel of a Servo object, and a universal board builds its modules again with every configuration
+    Servo *servo = NULL;
     uint8_t pin;
     MobaBus_LedDriver *driver = NULL;   //PCA9685 instead of a pin
     void attachSignal();

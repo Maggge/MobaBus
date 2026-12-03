@@ -20,6 +20,41 @@
 */
 
 #include "MobaBus_Servo.h"
+#include <new>
+
+#ifndef MAX_SERVOS
+#define MAX_SERVOS 12
+#endif
+
+/*
+  Servo objects of the library, made when they are first needed and then reused. The constructor
+  of Servo takes a channel of the library for good: built in the module, every new configuration
+  of a universal board took another one, the old ones still used time in every 20 ms frame and after
+  12 configurations no servo got a channel any more.
+*/
+alignas(Servo) static uint8_t servoStore[MAX_SERVOS][sizeof(Servo)];
+static uint8_t servoMade = 0;
+static uint16_t servoBusy = 0;
+
+static Servo *servoAcquire(){
+    for(uint8_t i = 0; i < servoMade; i++){
+        if(!(servoBusy & (1 << i))){
+            servoBusy |= 1 << i;
+            return (Servo *)servoStore[i];
+        }
+    }
+    if(servoMade >= MAX_SERVOS || servoMade >= 16) return NULL;
+    Servo *s = new(servoStore[servoMade]) Servo();
+    servoBusy |= 1 << servoMade;
+    servoMade++;
+    return s;
+}
+
+static void servoRelease(Servo *s){
+    for(uint8_t i = 0; i < servoMade; i++){
+        if((Servo *)servoStore[i] == s) servoBusy &= ~(1 << i);
+    }
+}
 
 MobaBus_Servo::MobaBus_Servo(uint8_t pin, uint8_t angle0, uint8_t angle1, uint8_t speed, uint16_t autoPowerOff) {
     init(F("MobaBus_Servo"), ACCESSORIE, 3, 1);
@@ -36,23 +71,53 @@ MobaBus_Servo::MobaBus_Servo(MobaBus_LedDriver &driver, uint8_t channel, uint8_t
 }
 
 void MobaBus_Servo::attachSignal(){
-    if(driver == NULL) servo.attach(pin);
+    if(driver != NULL) return;
+    if(servo == NULL) servo = servoAcquire();
+    if(servo == NULL) return;
+    servo->attach(pin);
+#if defined(ARDUINO_ARCH_STM32) && defined(TIMER_SERVO)
+    //the pulses are switched in the interrupt of the servo timer (lowest priority by default):
+    //USB or I2C interrupts in between made them longer, the servo twitched
+    NVIC_SetPriority(getTimerUpIrq(TIMER_SERVO), 0);
+#endif
 }
 
 void MobaBus_Servo::writeSignal(uint8_t angle){
     //the pulse of the Servo library: 544 us at 0 degrees, 2400 us at 180 degrees
     if(driver != NULL) driver->setPulseUs(pin, 544 + (uint16_t)angle * 1856 / 180);
-    else servo.write(angle);
+    else if(servo != NULL) servo->write(angle);
 }
 
 void MobaBus_Servo::detachSignal(){
-    if(driver != NULL) driver->setPulseUs(pin, 0);
-    else servo.detach();
+    if(driver != NULL){
+        driver->setPulseUs(pin, 0);
+        return;
+    }
+    if(servo == NULL) return;
+#if !defined(__AVR_ATmega328P__)
+    //only between two pulses: detached during a pulse the pin stayed HIGH (the timer interrupt
+    //no longer ends the pulse), the servo saw a never ending pulse. Not on the Nano: no flash left
+    for(uint16_t i = 0; i < 20000; i++){
+        noInterrupts();
+        bool low = digitalRead(pin) == LOW;
+        if(low) servo->detach();
+        interrupts();
+        if(low) break;
+    }
+    servo->detach();
+    digitalWrite(pin, LOW);
+#else
+    servo->detach();
+#endif
 }
 
 void MobaBus_Servo::end(){
     if(active) detachSignal();
     active = false;
+    if(servo != NULL){
+        servoRelease(servo);
+        servo = NULL;
+    }
 }
 
 bool MobaBus_Servo::begin(){
